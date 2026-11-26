@@ -1,0 +1,267 @@
+"""TaskPilot host installer, receipt safety and portability contracts.
+
+Author: TaskPilot contributors
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT
+
+
+def copy_plugin(tmp_path: Path) -> Path:
+    target = tmp_path / "taskpilot"
+    shutil.copytree(
+        SOURCE, target,
+        ignore=shutil.ignore_patterns(
+            "__pycache__", "*.pyc", ".git", ".pytest_cache", ".ruff_cache", ".venv", "tests"
+        ),
+    )
+    return target
+
+
+def run(plugin: Path, script: str, home: Path, repo: Path, *extra: str, path: Path | None = None) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    if path is not None:
+        env["PATH"] = str(path) + os.pathsep + env.get("PATH", "")
+    return subprocess.run(
+        [sys.executable, str(plugin / "scripts" / script), "--repo", str(repo), *extra],
+        cwd=repo, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+
+
+def fake_qoder(tmp_path: Path) -> Path:
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    cli = directory / "qoder-cn"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\nfrom pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "with Path(os.environ['FAKE_QODER_LOG']).open('a') as f: f.write(json.dumps(args)+'\\n')\n"
+        "state = Path(os.environ['FAKE_QODER_STATE'])\n"
+        "def scopes():\n"
+        "    return json.loads(state.read_text()) if state.exists() else []\n"
+        "if args[:2] == ['plugin', 'validate'] and os.environ.get('FAKE_QODER_FAIL'):\n"
+        "    print('invalid plugin', file=sys.stderr); sys.exit(1)\n"
+        "if args[:2] == ['plugin', 'install']:\n"
+        "    scope = args[args.index('--scope') + 1]\n"
+        "    current = scopes()\n"
+        "    if scope not in current: current.append(scope)\n"
+        "    state.write_text(json.dumps(current))\n"
+        "if args[:2] == ['plugin', 'uninstall']:\n"
+        "    scope = args[args.index('--scope') + 1]\n"
+        "    state.write_text(json.dumps([item for item in scopes() if item != scope]))\n"
+        "if args[:2] == ['plugin', 'list']:\n"
+        "    print(json.dumps([{'name': 'taskpilot', 'scope': scope} for scope in scopes()]))\n",
+        encoding="utf-8",
+    )
+    cli.chmod(0o755)
+    return directory
+
+
+@pytest.fixture
+def install_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path, Path]:
+    plugin = copy_plugin(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setenv("FAKE_QODER_STATE", str(tmp_path / "qoder-state"))
+    monkeypatch.setenv("FAKE_QODER_LOG", str(tmp_path / "qoder-log"))
+    return plugin, home, repo, tmp_path
+
+
+class TestCursor:
+    def test_dry_run_does_not_write(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local", "--dry-run")
+        assert result.returncode == 0, result.stderr
+        assert not (home / ".cursor").exists()
+
+    def test_install_copy_and_safe_uninstall(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        installed = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert installed.returncode == 0, installed.stderr
+        target = home / ".cursor/plugins/local/taskpilot"
+        wrapper = home / ".cursor/commands/taskpilot.md"
+        assert target.is_dir() and not target.is_symlink()
+        assert wrapper.is_file()
+        assert (target / "scripts/task_runner.py").is_file()
+        removed = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert removed.returncode == 0, removed.stderr
+        assert not target.exists() and not wrapper.exists()
+
+    def test_existing_unmanaged_target_is_not_overwritten(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        target = home / ".cursor/plugins/local/taskpilot"
+        target.mkdir(parents=True)
+        marker = target / "keep.txt"
+        marker.write_text("keep", encoding="utf-8")
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 2
+        assert marker.read_text(encoding="utf-8") == "keep"
+
+    def test_modified_install_is_not_deleted(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        changed = home / ".cursor/plugins/local/taskpilot/README.md"
+        changed.write_text("manual edit", encoding="utf-8")
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 2
+        assert changed.read_text(encoding="utf-8") == "manual edit"
+
+    def test_missing_receipt_refuses_delete(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        target = home / ".cursor/plugins/local/taskpilot"
+        target.mkdir(parents=True)
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 2
+        assert target.exists()
+
+    @pytest.mark.parametrize("content", ["{broken", "[]", "{}"])
+    def test_invalid_receipt_refuses_delete(self, install_env, content: str) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        receipt = home / ".cursor/taskpilot/install-receipt.json"
+        receipt.write_text(content, encoding="utf-8")
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 2
+        assert (home / ".cursor/plugins/local/taskpilot").is_dir()
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("host", "qoder"), ("version", "9.9.9"), ("name", "other"),
+            ("target", "/tmp/other"), ("wrapper", "/tmp/other.md"),
+            ("source_hash", "0" * 64), ("wrapper_hash", "0" * 64),
+        ],
+    )
+    def test_receipt_mismatch_refuses_delete(self, install_env, field: str, value: str) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        receipt_file = home / ".cursor/taskpilot/install-receipt.json"
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        receipt[field] = value
+        receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 2
+        assert (home / ".cursor/plugins/local/taskpilot").is_dir()
+        assert (home / ".cursor/commands/taskpilot.md").is_file()
+
+    def test_modified_wrapper_refuses_delete(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        wrapper = home / ".cursor/commands/taskpilot.md"
+        wrapper.write_text("manual edit", encoding="utf-8")
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 2
+        assert wrapper.read_text(encoding="utf-8") == "manual edit"
+
+    def test_uninstall_dry_run_keeps_managed_files(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        result = run(
+            plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local", "--dry-run"
+        )
+        assert result.returncode == 0, result.stderr
+        assert (home / ".cursor/plugins/local/taskpilot").is_dir()
+        assert (home / ".cursor/commands/taskpilot.md").is_file()
+        assert (home / ".cursor/taskpilot/install-receipt.json").is_file()
+
+    def test_cursor_rejects_non_local_scope(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "project")
+        assert result.returncode == 2
+        assert not (home / ".cursor").exists()
+
+
+class TestQoder:
+    def test_install_list_uninstall_contract(self, install_env) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        installed = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert installed.returncode == 0, installed.stderr
+        removed = run(plugin, "uninstall.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert removed.returncode == 0, removed.stderr
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert ["plugin", "validate", "--strict", str(plugin)] in calls
+        assert ["plugin", "install", str(plugin), "--scope", "local"] in calls
+        assert ["plugin", "uninstall", "taskpilot", "--scope", "local"] in calls
+        assert calls.count(["plugin", "list", "--json"]) == 3
+        assert all("--scope" not in call for call in calls if call[:2] == ["plugin", "list"])
+
+    def test_existing_same_scope_is_not_overwritten(self, install_env) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert result.returncode == 2 and "拒绝覆盖" in result.stderr
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert not any(call[:2] == ["plugin", "install"] for call in calls)
+
+    def test_other_scope_does_not_false_positive(self, install_env) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "project", path=binaries)
+        assert result.returncode == 0, result.stderr
+        assert json.loads((tmp_path / "qoder-state").read_text()) == ["local", "project"]
+
+    def test_validation_failure_prevents_install(self, install_env, monkeypatch) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        monkeypatch.setenv("FAKE_QODER_FAIL", "1")
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert result.returncode == 2
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert len(calls) == 1 and calls[0][:2] == ["plugin", "validate"]
+
+
+class TestPackaging:
+    def test_manifests_declare_real_components(self) -> None:
+        for relative in (".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"):
+            manifest = json.loads((SOURCE / relative).read_text(encoding="utf-8"))
+            assert manifest["name"] == SOURCE.name == "taskpilot"
+            assert (SOURCE / manifest["skills"]).is_dir()
+            assert (SOURCE / manifest["commands"]).is_dir()
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows 不依赖 POSIX 可执行位")
+    def test_launchers_are_executable(self) -> None:
+        for relative in (
+            "bin/taskpilot", "scripts/task_runner.py", "scripts/install.py", "scripts/uninstall.py"
+        ):
+            assert (SOURCE / relative).stat().st_mode & stat.S_IXUSR, relative
+
+    def test_skill_and_launcher_contract(self) -> None:
+        skill = (SOURCE / "skills/taskpilot/SKILL.md").read_text(encoding="utf-8")
+        assert skill.startswith("---\n") and "name: taskpilot" in skill
+        assert len(skill.splitlines()) < 500
+        launcher = SOURCE / "bin/taskpilot"
+        result = subprocess.run([sys.executable, str(launcher), "--help"], capture_output=True, text=True)
+        assert result.returncode == 0 and "taskpilot" in result.stdout
+
+    def test_plugin_can_run_after_copy_outside_repository(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 0, result.stderr
+        core = home / ".cursor/plugins/local/taskpilot/scripts/task_runner.py"
+        help_result = subprocess.run([sys.executable, str(core), "--help"], capture_output=True, text=True)
+        assert help_result.returncode == 0
+        subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+        initialized = subprocess.run(
+            [sys.executable, str(core), "init", "--repo", str(repo)],
+            capture_output=True, text=True,
+        )
+        assert initialized.returncode == 0, initialized.stderr
+        assert (repo / ".taskpilot.toml").is_file()

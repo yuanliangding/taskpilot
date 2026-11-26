@@ -4,10 +4,13 @@ TaskPilot 是宿主中立的 Vibe Coding 任务队列扩展：Python 核心负�
 
 本插件为 TaskPilot 原生实现，没有外部 `SKILL.md` 来源或 logo；核心、Skill、命令、模板和双宿主安装脚本均随目录提供，没有省略的支持文件。
 
+本目录本身是独立 Git 仓库，可整体复制或 clone；它不隶属于 TrustedPDE 或其他业务项目。
+
 ## 目录结构
 
 ```text
 taskpilot/
+├── .gitignore
 ├── .qoder-plugin/plugin.json
 ├── .cursor-plugin/plugin.json
 ├── README.md / MIGRATION.md
@@ -15,7 +18,8 @@ taskpilot/
 ├── commands/taskpilot.md
 ├── skills/taskpilot/SKILL.md
 ├── scripts/{task_runner,install,uninstall,_plugin_common}.py
-└── templates/{taskpilot.toml,tasks.md,status.md}
+├── templates/{taskpilot.toml,tasks.md,status.md}
+└── tests/{test_taskpilot_core,test_taskpilot_plugin}.py
 ```
 
 ## 核心能力
@@ -52,17 +56,17 @@ python /path/to/taskpilot/scripts/task_runner.py claim
 在目标项目根目录执行，安装脚本会自动探测 `qoder-cn` 或 `qoder`：
 
 ```bash
-python3 taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project
-python3 taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project --dry-run
+python3 /path/to/taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project
+python3 /path/to/taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project --dry-run
 qoder-cn plugin list --json
 ```
 
-安装前先执行 `plugin validate --strict`，成功后安装并再次列出插件。`project` 是团队共享作用域，TrustedPDE 使用这一档；`local` 只影响当前开发者；`user` 是全局安装。脚本不会修改宿主安全策略。
+安装前先执行 `plugin validate --strict`，成功后安装并再次列出插件。`project` 是团队共享作用域，`local` 只影响当前开发者，`user` 是全局安装。脚本不会修改宿主安全策略。
 
 卸载必须使用相同作用域：
 
 ```bash
-python3 taskpilot/scripts/uninstall.py --host qoder --scope project --repo /path/to/project
+python3 /path/to/taskpilot/scripts/uninstall.py --host qoder --scope project --repo /path/to/project
 ```
 
 安装后若 Qoder 尚未发现插件，执行 `Developer: Reload Window`。
@@ -72,8 +76,8 @@ python3 taskpilot/scripts/uninstall.py --host qoder --scope project --repo /path
 Cursor 的脚本安装采用官方本地测试目录，只支持 `local`：
 
 ```bash
-python3 taskpilot/scripts/install.py --host cursor --scope local --repo /path/to/project
-python3 taskpilot/scripts/uninstall.py --host cursor --scope local --repo /path/to/project
+python3 /path/to/taskpilot/scripts/install.py --host cursor --scope local --repo /path/to/project
+python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --repo /path/to/project
 ```
 
 - 插件复制到 `~/.cursor/plugins/local/taskpilot/`，不使用指向仓库外部的符号链接。
@@ -201,14 +205,14 @@ git push
 
 ## 抽取与校验
 
-复制整个 `taskpilot/` 即可带走；不需要 TrustedPDE 的 `backend/`、`frontend/`、数据库、`.env` 或门禁。迁移边界见 [MIGRATION.md](MIGRATION.md)。
+复制或 clone 整个 TaskPilot 仓库即可带走；不需要任何业务项目的 `backend/`、`frontend/`、数据库、`.env` 或门禁。迁移边界见 [MIGRATION.md](MIGRATION.md)。
 
-开发校验命令：
+在 TaskPilot 仓库根目录执行开发校验（需另装 pytest 与 Ruff，运行时核心仍只依赖标准库）：
 
 ```bash
-python3 -m pytest -q tests/unit/test_taskpilot_core.py tests/unit/test_taskpilot_plugin.py
-python3 -m ruff check taskpilot tests/unit/test_taskpilot_core.py tests/unit/test_taskpilot_plugin.py
-qoder-cn plugin validate --strict taskpilot
+python3 -m pytest -q tests
+python3 -m ruff check .
+qoder-cn plugin validate --strict .
 ```
 
 create-plugin 离线校验器只接受纯 Qoder 发布包；校验时在临时副本中排除 `.cursor-plugin/`。Cursor 清单由同一测试文件做 JSON、名称与声明路径校验。每次发布前必须重新运行上述命令并取得真实通过证据，文档描述不代替门禁输出。

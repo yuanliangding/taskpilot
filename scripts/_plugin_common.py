@@ -113,7 +113,7 @@ def qoder_installed(output: str, scope: str) -> bool:
 
 
 def require_python() -> None:
-    if sys.version_info.major < 3 or (sys.version_info.major == 3 and sys.version_info.minor < 11):
+    if sys.version_info < (3, 11):  # noqa: UP036 - 安装入口须在运行时明确拒绝旧解释器
         raise InstallError("需要 Python 3.11 或更高版本")
 
 
