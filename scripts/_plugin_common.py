@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_NAME = "taskpilot"
+PLUGIN_VERSION = "0.1.0"
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".DS_Store"}
 
@@ -31,6 +33,8 @@ def digest(path: Path) -> str:
 
 
 def tree_hashes(root: Path) -> dict[str, str]:
+    if root.is_symlink():
+        raise InstallError(f"拒绝读取符号链接目录：{root}")
     result: dict[str, str] = {}
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
@@ -44,13 +48,11 @@ def tree_hashes(root: Path) -> dict[str, str]:
 
 
 def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
-    if sys.version_info < (3, 11):
-        raise InstallError("TaskPilot 需要 Python 3.11 或更高版本")
     if root.name != PLUGIN_NAME:
         raise InstallError("插件目录名必须为 taskpilot")
     required = (
         "scripts/task_runner.py", "scripts/install.py", "scripts/uninstall.py",
-        "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
+        "scripts/_plugin_common.py", "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
         "README.md", "MIGRATION.md", ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
@@ -72,7 +74,7 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         raise InstallError("Skill frontmatter 无效")
     if "TrustedPDE" in (root / "scripts/task_runner.py").read_text(encoding="utf-8"):
         raise InstallError("核心不得依赖具体项目")
-    return {"name": PLUGIN_NAME, "version": "0.1.0", "source_hash": digest(root / "scripts/task_runner.py")}
+    return {"name": PLUGIN_NAME, "version": PLUGIN_VERSION, "source_hash": digest(root / "scripts/task_runner.py")}
 
 
 def run(command: list[str], cwd: Path | None = None) -> str:
@@ -92,16 +94,27 @@ def qoder_cli() -> str:
     raise InstallError("未找到 qoder-cn 或 qoder CLI")
 
 
-def qoder_list(cli: str, repo: Path, scope: str) -> str:
-    return run([cli, "plugin", "list", "--json", "--scope", scope], cwd=repo)
+def qoder_list(cli: str, repo: Path) -> str:
+    return run([cli, "plugin", "list", "--json"], cwd=repo)
 
 
-def qoder_installed(output: str) -> bool:
+def qoder_installed(output: str, scope: str) -> bool:
     try:
         data = json.loads(output)
-    except json.JSONDecodeError:
-        return PLUGIN_NAME in output
-    return PLUGIN_NAME in json.dumps(data, ensure_ascii=False)
+    except json.JSONDecodeError as exc:
+        raise InstallError("Qoder 插件列表不是有效 JSON") from exc
+    entries = data if isinstance(data, list) else data.get("plugins", []) if isinstance(data, dict) else []
+    if not isinstance(entries, list):
+        raise InstallError("Qoder 插件列表格式无效")
+    return any(
+        isinstance(item, dict) and item.get("name") == PLUGIN_NAME and item.get("scope") == scope
+        for item in entries
+    )
+
+
+def require_python() -> None:
+    if sys.version_info.major < 3 or (sys.version_info.major == 3 and sys.version_info.minor < 11):
+        raise InstallError("需要 Python 3.11 或更高版本")
 
 
 def cursor_paths() -> tuple[Path, Path]:
@@ -118,39 +131,90 @@ def cursor_wrapper(core: Path) -> str:
     )
 
 
+def _sha256(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def load_cursor_receipt(path: Path) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise InstallError("缺少有效的 Cursor 安装回执，拒绝删除")
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InstallError("Cursor 安装回执无法读取，拒绝删除") from exc
+    if not isinstance(receipt, dict):
+        raise InstallError("Cursor 安装回执格式无效，拒绝删除")
+    for key in ("name", "version", "host", "source_hash", "target", "wrapper", "wrapper_hash"):
+        if not isinstance(receipt.get(key), str) or not receipt[key]:
+            raise InstallError(f"Cursor 安装回执缺少 {key}，拒绝删除")
+    files = receipt.get("files")
+    if not isinstance(files, dict) or not files or any(
+        not isinstance(name, str) or not name or not _sha256(value)
+        for name, value in files.items()
+    ):
+        raise InstallError("Cursor 安装回执文件清单无效，拒绝删除")
+    if not _sha256(receipt["source_hash"]) or not _sha256(receipt["wrapper_hash"]):
+        raise InstallError("Cursor 安装回执哈希无效，拒绝删除")
+    return receipt
+
+
 def install_cursor(root: Path, dry_run: bool) -> dict[str, Any]:
     target, wrapper = cursor_paths()
+    receipt_file = receipt_path()
+    if receipt_file.exists() or receipt_file.is_symlink():
+        raise InstallError("Cursor 安装回执已存在；拒绝覆盖已有安装")
     if target.exists() or target.is_symlink() or wrapper.exists() or wrapper.is_symlink():
         raise InstallError("Cursor 目标已存在；拒绝覆盖未托管安装")
+    hashes = tree_hashes(root)
     if dry_run:
         return {"result": "dry-run", "host": "cursor", "target": str(target)}
-    hashes = tree_hashes(root)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(root, target, ignore=shutil.ignore_patterns(*RUNTIME_NAMES, "*.pyc"))
-    wrapper.parent.mkdir(parents=True, exist_ok=True)
-    wrapper.write_text(cursor_wrapper(target / "scripts/task_runner.py"), encoding="utf-8")
-    receipt = {
-        "name": PLUGIN_NAME, "version": "0.1.0", "host": "cursor",
-        "target": str(target), "wrapper": str(wrapper),
-        "files": hashes, "wrapper_hash": digest(wrapper),
-    }
-    receipt_file = receipt_path()
-    receipt_file.parent.mkdir(parents=True, exist_ok=True)
-    receipt_file.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        if tree_hashes(target) != hashes:
+            raise InstallError("Cursor 插件复制结果与来源不一致")
+        wrapper.parent.mkdir(parents=True, exist_ok=True)
+        wrapper.write_text(cursor_wrapper(target / "scripts/task_runner.py"), encoding="utf-8")
+        receipt = {
+            "name": PLUGIN_NAME,
+            "version": PLUGIN_VERSION,
+            "host": "cursor",
+            "source_hash": digest(root / "scripts/task_runner.py"),
+            "target": str(target),
+            "wrapper": str(wrapper),
+            "files": hashes,
+            "wrapper_hash": digest(wrapper),
+        }
+        receipt_file.parent.mkdir(parents=True, exist_ok=True)
+        receipt_file.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        shutil.rmtree(target, ignore_errors=True)
+        wrapper.unlink(missing_ok=True)
+        receipt_file.unlink(missing_ok=True)
+        raise
     return {"result": "installed", "host": "cursor", "target": str(target)}
 
 
 def uninstall_cursor(dry_run: bool) -> dict[str, Any]:
     target, wrapper = cursor_paths()
     receipt_file = receipt_path()
-    if not receipt_file.is_file():
-        raise InstallError("缺少 Cursor 安装回执，拒绝删除")
-    receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    receipt = load_cursor_receipt(receipt_file)
+    if receipt.get("host") != "cursor" or receipt.get("version") != PLUGIN_VERSION:
+        raise InstallError("安装回执宿主或版本不匹配，拒绝删除")
     if receipt.get("name") != PLUGIN_NAME or Path(receipt.get("target", "")) != target:
         raise InstallError("安装回执与目标不匹配，拒绝删除")
     if Path(receipt.get("wrapper", "")) != wrapper:
         raise InstallError("命令包装路径与回执不匹配，拒绝删除")
-    if tree_hashes(target) != receipt.get("files") or digest(wrapper) != receipt.get("wrapper_hash"):
+    if target.is_symlink() or not target.is_dir():
+        raise InstallError("Cursor 插件目录已被修改，拒绝删除；请人工检查")
+    if wrapper.is_symlink() or not wrapper.is_file():
+        raise InstallError("命令包装已被修改，拒绝删除；请人工检查")
+    if (
+        tree_hashes(target) != receipt["files"]
+        or digest(wrapper) != receipt["wrapper_hash"]
+        or digest(target / "scripts/task_runner.py") != receipt["source_hash"]
+        or receipt["files"].get("scripts/task_runner.py") != receipt["source_hash"]
+    ):
         raise InstallError("安装文件已被修改，拒绝删除；请人工检查")
     if dry_run:
         return {"result": "dry-run", "host": "cursor", "target": str(target)}

@@ -1,0 +1,8 @@
+{
+  "name": "taskpilot",
+  "displayName": "TaskPilot 任务领航员",
+  "version": "0.1.0",
+  "description": "Run a Git-synchronized task queue inside the current coding-agent conversation.",
+  "skills": "./skills/",
+  "commands": "./commands/"
+}

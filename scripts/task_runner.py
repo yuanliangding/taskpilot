@@ -34,7 +34,7 @@ TASK_TRAILER = "Taskpilot-Task:"
 STOP = "Taskpilot: stop"
 RESUME = "Taskpilot: resume"
 HOOK_MARKER = "# Managed by TaskPilot; do not edit."
-URL = re.compile(r"https?://[^\s]+")
+URL = re.compile(r"(?:https?|ssh|git|file)://[^\s]+|[\w.+-]+@[\w.-]+:[^\s]+", re.IGNORECASE)
 
 
 class TaskPilotError(Exception):
@@ -122,7 +122,8 @@ def _inside(root: Path, value: Any, key: str) -> Path:
     if candidate.is_absolute():
         raise TaskPilotError("config.path", f"{key} 必须使用相对路径")
     resolved = (root / candidate).resolve()
-    if not resolved.is_relative_to(root) or resolved == root / ".git":
+    git_dir = root / ".git"
+    if not resolved.is_relative_to(root) or resolved == git_dir or git_dir in resolved.parents:
         raise TaskPilotError("config.path", f"{key} 必须位于仓库内且不能指向 .git")
     return resolved
 
@@ -218,7 +219,9 @@ class Git:
     def __init__(self, root: Path):
         self.root = root
 
-    def run(self, *args: str, check: bool = True, env: dict[str, str] | None = None) -> str:
+    def run(
+        self, *args: str, check: bool = True, env: dict[str, str] | None = None, strip: bool = True
+    ) -> str:
         process = subprocess.run(
             ["git", "-C", str(self.root), *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -228,7 +231,7 @@ class Git:
             detail = (process.stderr or process.stdout).strip()
             detail = URL.sub("<remote>", detail)
             raise TaskPilotError("git.command", f"Git 操作失败：{detail or args[0]}", 3)
-        return process.stdout.strip()
+        return process.stdout.strip() if strip else process.stdout
 
     def clean(self) -> bool:
         return not self.run("status", "--porcelain", "--untracked-files=normal")
@@ -237,8 +240,9 @@ class Git:
         if not self.clean():
             raise TaskPilotError("worktree.dirty", "工作区不干净；请先处理现有改动", 3)
 
-    def require_ready(self) -> None:
-        self.require_clean()
+    def require_ready(self, *, allow_dirty: bool = False) -> None:
+        if not allow_dirty:
+            self.require_clean()
         if self.run("symbolic-ref", "-q", "HEAD", check=False):
             self.run("symbolic-ref", "--short", "HEAD")
         else:
@@ -252,11 +256,22 @@ class Git:
                 raise TaskPilotError("git.in_progress", "Git 合并或变基尚未结束", 3)
         self.run("var", "GIT_AUTHOR_IDENT")
 
+    def require_upstream(self, config: Config) -> str:
+        upstream = self.run(
+            "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
+        )
+        if not upstream.startswith(f"{config.remote}/"):
+            raise TaskPilotError(
+                "git.upstream", f"当前分支必须跟踪配置的 remote {config.remote} 的 upstream", 3
+            )
+        return upstream
+
     def pull(self) -> None:
         self.require_clean()
         self.run("pull", "--rebase")
 
     def sync(self, config: Config) -> None:
+        self.require_upstream(config)
         self.require_clean()
         self.run("fetch", config.remote)
         self.pull()
@@ -293,17 +308,17 @@ class Git:
         match = re.search(r"\b[0-9a-f]{7,40}\b", output)
         return match.group(0) if match else self.run("rev-parse", "--short", "HEAD")
 
-    def stop_signal(self) -> str:
-        history = self.run("log", "--first-parent", "--format=%B", "HEAD", check=False)
+    def stop_signal(self, ref: str = "HEAD") -> str:
+        history = self.run("log", "--first-parent", "--format=%B", ref, check=False, strip=False)
         for line in history.splitlines():
-            if line.strip() in (STOP, RESUME):
-                return "stop" if line.strip() == STOP else "run"
+            if line in (STOP, RESUME):
+                return "stop" if line == STOP else "run"
         return "run"
 
     def task_commit(self, task_id: str, since: str) -> str | None:
         commits = self.run("rev-list", "--reverse", f"{since}..HEAD", check=False)
         for commit in commits.splitlines():
-            body = self.run("show", "-s", "--format=%B", commit, check=False)
+            body = self.run("show", "-s", "--format=%B", commit, check=False, strip=False)
             if any(line == f"{TASK_TRAILER} {task_id}" for line in body.splitlines()):
                 return self.run("rev-parse", "--short", commit)
         return None
@@ -381,13 +396,23 @@ def install_hook(root: Path, git: Git, script: Path, directory: Path) -> None:
     atomic_write(directory / "hook.sha256", hashlib.sha256(text.encode()).hexdigest() + "\n")
 
 
+def managed_hook_matches(path: Path, directory: Path) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8")
+        expected = (directory / "hook.sha256").read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return HOOK_MARKER in text and hashlib.sha256(text.encode()).hexdigest() == expected
+
+
 def remove_hook(root: Path, git: Git, directory: Path) -> None:
     path = hook_path(root, git)
-    if not path.exists():
+    if not path.exists() and not path.is_symlink():
+        (directory / "hook.sha256").unlink(missing_ok=True)
         return
-    text = path.read_text(encoding="utf-8")
-    expected = (directory / "hook.sha256").read_text(encoding="utf-8").strip()
-    if HOOK_MARKER not in text or hashlib.sha256(text.encode()).hexdigest() != expected:
+    if not managed_hook_matches(path, directory):
         raise TaskPilotError("hook.modified", "post-commit Hook 已被修改，拒绝删除", 3)
     path.unlink()
     (directory / "hook.sha256").unlink(missing_ok=True)
@@ -431,10 +456,20 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     rows = _rows_for(tasks, parse_status(config.status))
     counts = {state: sum(row.state == state for row in rows) for state in STATES}
     current = next((row.task_id for row in rows if row.state == "执行中"), "-")
+    branch = git.run("symbolic-ref", "--short", "HEAD", check=False) or "detached"
     return {
-        "result": "status", "branch": git.branch(), "clean": str(git.clean()).lower(),
-        "stopped": str(git.stop_signal() == "stop").lower(), "current": current,
-        "total": len(tasks), **counts,
+        "result": "status",
+        "tasks": str(config.tasks.relative_to(root)).replace(os.sep, "/"),
+        "status_file": str(config.status.relative_to(root)).replace(os.sep, "/"),
+        "remote": config.remote,
+        "idle_minutes": config.idle_minutes,
+        "poll_seconds": config.poll_seconds,
+        "branch": branch,
+        "clean": str(git.clean()).lower(),
+        "stopped": str(git.stop_signal() == "stop").lower(),
+        "current": current,
+        "total": len(tasks),
+        **counts,
     }
 
 
@@ -447,17 +482,35 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     directory.mkdir(parents=True, exist_ok=True)
     lock = directory / "runner.lock"
+    if lock.exists():
+        try:
+            load_session(directory)
+        except TaskPilotError as exc:
+            raise TaskPilotError("session.locked", "已有锁但会话不可恢复，请人工检查", 4) from exc
+        path = hook_path(root, git)
+        if path.exists() or path.is_symlink():
+            if not managed_hook_matches(path, directory):
+                raise TaskPilotError("hook.modified", "post-commit Hook 已被修改，拒绝恢复", 3)
+        else:
+            install_hook(root, git, Path(__file__).resolve(), directory)
+        return {"result": "active", "branch": git.branch(), "resumed": "true"}
+    executor = executor_id()
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
         raise TaskPilotError("session.locked", "另一 TaskPilot 会话已激活", 4) from exc
+    hook_installed = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(executor_id())
+            stream.write(executor)
         install_hook(root, git, Path(__file__).resolve(), directory)
-        save_session(directory, {"active": True, "executor": executor_id(), "claims": {}})
+        hook_installed = True
+        save_session(directory, {"active": True, "executor": executor, "claims": {}})
     except Exception:
         lock.unlink(missing_ok=True)
+        if hook_installed:
+            hook_path(root, git).unlink(missing_ok=True)
+            (directory / "hook.sha256").unlink(missing_ok=True)
         raise
     return {"result": "active", "branch": git.branch()}
 
@@ -500,10 +553,25 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     session = require_session(directory)
     git.require_ready()
     git.sync(config)
-    if git.stop_signal() == "stop":
-        return {"result": "stopped"}
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
+    current = next(
+        (row for row in rows if row.state == "执行中" and row.executor == session["executor"]),
+        None,
+    )
+    if current is not None:
+        record = session.get("claims", {}).get(current.task_id)
+        task = next(task for task in tasks if task.task_id == current.task_id)
+        if not isinstance(record, dict):
+            raise TaskPilotError("session.invalid", "当前任务缺少本地认领记录，请人工检查", 3)
+        if hashlib.sha256(task.description.encode()).hexdigest() != record.get("digest"):
+            raise TaskPilotError("task.changed", "任务描述已被修改，拒绝继续执行")
+        return {
+            "result": "claimed", "task": task.task_id,
+            "description": task.description, "resumed": "true",
+        }
+    if git.stop_signal() == "stop":
+        return {"result": "stopped"}
     pending = next((task for task, row in zip(tasks, rows, strict=True) if row.state == "待执行"), None)
     if pending is None:
         return {"result": "idle", "count": len(tasks)}
@@ -538,7 +606,10 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
         raise TaskPilotError("task.not_owned", "只能完成本人当前执行的任务")
     if hashlib.sha256(tasks[args.task].description.encode()).hexdigest() != record.get("digest"):
         raise TaskPilotError("task.changed", "任务描述已被修改，拒绝完成")
-    commit = git.task_commit(args.task, record["claim_commit"])
+    claim_commit = record.get("claim_commit")
+    if not isinstance(claim_commit, str) or not claim_commit:
+        raise TaskPilotError("session.invalid", "本地认领记录缺少关联提交，请人工检查", 3)
+    commit = git.task_commit(args.task, claim_commit)
     if commit is None:
         raise TaskPilotError("task.commit_missing", f"找不到 {args.task} 的关联业务提交")
     rows = [Status(row.task_id, "已完成", row.started, now(), commit, row.executor, args.note or "-")
@@ -556,7 +627,10 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     directory = state_dir(root, git)
     session = require_session(directory)
+    git.require_ready(allow_dirty=True)
     rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
+    if args.task not in {item.task_id for item in rows}:
+        raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
     row = _find_row(rows, args.task)
     if row.state != "执行中" or row.executor != session["executor"]:
         raise TaskPilotError("task.not_owned", "只能标记本人当前执行的任务失败")
@@ -590,13 +664,15 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     config = Config.load(root)
     git = Git(root)
+    require_session(state_dir(root, git))
+    upstream = git.require_upstream(config)
     minutes = args.minutes if args.minutes is not None else config.idle_minutes
     if not 1 <= minutes <= 720:
         raise TaskPilotError("wait.minutes", "minutes 必须是 1..720 的整数")
     deadline = time.monotonic() + minutes * 60
     while True:
         git.run("fetch", config.remote)
-        if git.stop_signal() == "stop":
+        if git.stop_signal(upstream) == "stop":
             return {"result": "stopped"}
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -610,12 +686,23 @@ def run_hook() -> int:
         return 0
     try:
         root = repository()
-        config = Config.load(root)
         git = Git(root)
-        require_session(state_dir(root, git))
+        directory = state_dir(root, git)
+        if not (directory / "runner.lock").exists() or not (directory / "session.json").exists():
+            return 0
+        try:
+            load_session(directory)
+        except TaskPilotError as exc:
+            if exc.code == "session.inactive":
+                return 0
+            raise
+        config = Config.load(root)
+        git.require_upstream(config)
         git.push(config)
         if git.clean():
             git.pull()
+        # 拉取后检查停止信号，后续 claim/wait 从本地 first-parent 历史读取。
+        git.stop_signal()
         return 0
     except TaskPilotError as exc:
         print(f"error.code={exc.code} message={_output_value(exc.message)}", file=sys.stderr)
@@ -639,7 +726,7 @@ def parser() -> argparse.ArgumentParser:
         if name == "complete":
             command.add_argument("--note")
         if name == "fail":
-            command.add_argument("--reason")
+            command.add_argument("--reason", required=True)
         if name == "wait":
             command.add_argument("--minutes", type=int)
     hook = sub.add_parser("hook")
