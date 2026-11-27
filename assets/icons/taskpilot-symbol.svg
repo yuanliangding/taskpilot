@@ -1,43 +1,41 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot 透明符号</title>
-  <desc id="desc">拥有透光虫翼与尖耳、托着任务牌向前飞行的透明背景森林精灵。</desc>
-  <path d="M31 192C49 211 76 219 104 211C133 202 150 219 181 220C199 220 215 213 227 200" fill="none" stroke="#0f766e" stroke-width="4" stroke-linecap="round" opacity="0.24"/>
-  <circle cx="38" cy="199" r="5" fill="#5eead4" stroke="#0f766e" stroke-width="3"/>
-  <circle cx="96" cy="212" r="5" fill="#99f6e4" stroke="#0f766e" stroke-width="3"/>
-  <circle cx="186" cy="219" r="5" fill="#5eead4" stroke="#0f766e" stroke-width="3"/>
-  <circle cx="211" cy="61" r="4" fill="#99f6e4" stroke="#0f766e" stroke-width="3"/>
-  <g stroke="#0f766e" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M128 137C108 111 83 91 54 91C58 113 82 137 121 151Z" fill="#5eead4" fill-opacity="0.36"/>
-    <path d="M142 135C162 106 188 86 216 89C209 115 183 139 149 151Z" fill="#5eead4" fill-opacity="0.30"/>
-    <path d="M121 149C93 146 70 158 64 181C90 188 113 174 132 160Z" fill="#2dd4bf" fill-opacity="0.32"/>
-    <path d="M145 148C173 144 197 155 204 178C178 186 155 174 137 160Z" fill="#2dd4bf" fill-opacity="0.28"/>
-    <path d="M121 144C102 126 82 109 61 101M124 147C105 150 89 161 77 176M147 144C165 126 184 111 205 99M149 147C168 153 183 164 195 175" fill="none" stroke="#0f766e" stroke-width="2.5"/>
-    <path d="M120 151C109 166 104 187 110 207C124 196 135 181 139 163Z" fill="#14b8a6"/>
-    <path d="M140 160C153 176 166 192 163 210C148 201 137 185 132 166Z" fill="#0f766e"/>
-    <path d="M122 169C111 184 103 197 97 207" fill="none" stroke="#99f6e4" stroke-width="8"/>
-    <path d="M97 207C91 210 88 216 93 219L108 219C111 215 105 210 101 208Z" fill="#5eead4"/>
-    <path d="M148 174C158 184 170 191 181 195" fill="none" stroke="#5eead4" stroke-width="9"/>
-    <path d="M181 195C188 195 194 199 193 205L177 208C173 204 176 199 181 195Z" fill="#2dd4bf"/>
-    <path d="M117 132C101 132 91 140 83 150" fill="none" stroke="#2dd4bf" stroke-width="11"/>
-    <circle cx="80" cy="153" r="6" fill="#ccfbf1"/>
-    <path d="M119 121C108 132 108 151 117 166L135 181L156 174C166 154 159 133 147 122L134 115Z" fill="#0f172a"/>
-    <path d="m121 124 13 15 14-15 5 10-17 17-20-17Z" fill="#2dd4bf"/>
-    <path d="M124 55C114 47 114 36 124 27C132 36 133 46 124 55Z" fill="#2dd4bf"/>
-    <path d="M137 52C136 40 144 32 155 30C158 41 151 50 137 52Z" fill="#5eead4"/>
-    <path d="M112 78C100 71 88 73 83 84C94 87 104 88 115 90Z" fill="#99f6e4"/>
-    <path d="M151 79C161 70 172 71 178 80C168 84 160 87 151 90Z" fill="#5eead4"/>
-    <path d="M112 71C119 61 140 60 149 70C157 81 156 99 148 110C138 121 120 117 113 107C108 96 107 82 112 71Z" fill="#ccfbf1"/>
-    <path d="M110 80C103 69 109 54 122 49C139 43 154 52 157 68C151 65 145 65 139 69C130 65 121 70 115 77Z" fill="#0f766e"/>
-    <path d="M137 86q7 5 13-1" fill="none" stroke="#0f172a" stroke-width="3.5"/>
-    <circle cx="145" cy="97" r="2.5" fill="#2dd4bf" stroke="none"/>
-    <path d="M136 104q6 4 11-1" fill="none" stroke="#0f766e" stroke-width="3"/>
-    <path d="M150 132C160 130 168 123 174 116" fill="none" stroke="#5eead4" stroke-width="11"/>
-    <circle cx="177" cy="113" r="6" fill="#ccfbf1"/>
-    <g transform="rotate(8 190 105)">
-      <rect x="173" y="82" width="34" height="44" rx="8" fill="#ccfbf1"/>
-      <path d="m181 96 5 5 10-12" fill="none" stroke="#0f766e" stroke-width="4"/>
-      <path d="M182 110h16" fill="none" stroke="#2dd4bf" stroke-width="3"/>
-      <circle cx="201" cy="89" r="4" fill="#fbbf24" stroke="none"/>
+  <desc id="desc">拥有锋利长耳、棱角虫翼与尖削叶衣，托着任务牌飞行的透明背景奇幻精灵。</desc>
+  <path d="M28 202 68 216 112 207 154 220 226 199" fill="none" stroke="#0f766e" stroke-width="3" stroke-linejoin="bevel" opacity="0.24"/>
+  <path d="m38 196 6-4 6 4-6 4ZM96 208l5-3 5 3-5 3ZM186 216l5-3 5 3-5 3ZM211 57l4-3 4 3-4 3Z" fill="#5eead4" stroke="#0f766e" stroke-width="2.5"/>
+  <g stroke="#0f766e" stroke-width="3" stroke-linejoin="miter">
+    <path d="M129 132 99 96 48 72 69 121 119 151Z" fill="#5eead4" fill-opacity="0.36"/>
+    <path d="M142 130 170 91 219 70 204 117 151 151Z" fill="#5eead4" fill-opacity="0.30"/>
+    <path d="M122 147 84 143 55 178 94 181 132 163Z" fill="#2dd4bf" fill-opacity="0.32"/>
+    <path d="M145 146 180 140 211 174 174 183 138 164Z" fill="#2dd4bf" fill-opacity="0.28"/>
+    <path d="m119 144-48-48m52 51-40 29m69-48 54-45m-50 50 45 30" fill="none" stroke="#0f766e" stroke-width="2.5"/>
+    <path d="M124 139 109 164 97 203 119 187 133 158Z" fill="#14b8a6"/>
+    <path d="M137 151 153 176 166 207 145 190 130 164Z" fill="#0f766e"/>
+    <path d="M125 157 119 160 105 183 91 201 97 205 113 188 130 164Z" fill="#99f6e4"/>
+    <path d="M91 201 77 211 94 212 102 204Z" fill="#5eead4"/>
+    <path d="M140 158 147 161 162 181 181 195 177 202 156 189 136 168Z" fill="#5eead4"/>
+    <path d="M181 195 195 202 180 208 173 201Z" fill="#2dd4bf"/>
+    <path d="M119 120 112 124 96 139 86 151 91 156 105 145 124 132Z" fill="#2dd4bf"/>
+    <path d="M86 151 76 157 84 162 93 155Z" fill="#ccfbf1"/>
+    <path d="M126 108 145 112 151 132 142 157 123 164 111 145 115 124Z" fill="#0f172a"/>
+    <path d="M126 108 145 112 151 126 139 122 123 133 111 124Z" fill="#2dd4bf"/>
+    <path d="M126 107 132 96 140 103 145 112 136 119Z" fill="#5eead4"/>
+    <path d="m135 147 7-5 7 5-7 6Z" fill="#fbbf24"/>
+    <path d="M116 76 89 61 111 86Z" fill="#99f6e4" stroke-width="2.5"/>
+    <path d="M147 74 174 55 156 88Z" fill="#5eead4" stroke-width="2.5"/>
+    <path d="M120 61 140 58 150 70 154 82 164 88 153 93 150 104 136 112 120 104 113 89 115 73Z" fill="#ccfbf1" stroke-width="2.5"/>
+    <path d="M114 75 112 61 126 50 145 53 154 66 148 70 136 64 126 70 120 83Z" fill="#0f766e"/>
+    <path d="M126 55 119 37 131 46 135 28 140 50Z" fill="#2dd4bf"/>
+    <path d="M139 53 148 35 151 51 163 42 153 62Z" fill="#5eead4"/>
+    <path d="m138 76 12 3-9 4Z" fill="#0f172a" stroke="none"/>
+    <path d="M143 119 150 124 166 116 178 102 183 107 171 124 151 135 140 129Z" fill="#5eead4"/>
+    <path d="M178 102 184 98 189 104 183 110Z" fill="#ccfbf1"/>
+    <g transform="rotate(10 193 88)">
+      <path d="M188 62 205 68 209 93 196 110 177 102 174 76Z" fill="#5eead4" opacity="0.20"/>
+      <path d="M188 67 201 72 204 93 194 104 182 98 179 77Z" fill="#ccfbf1"/>
+      <path d="m185 85 6 6 11-15" fill="none" stroke="#0f766e" stroke-width="4"/>
+      <path d="M186 97h14" fill="none" stroke="#2dd4bf" stroke-width="3"/>
+      <path d="m201 72 4-4 4 4-4 4Z" fill="#fbbf24" stroke="none"/>
     </g>
   </g>
 </svg>
