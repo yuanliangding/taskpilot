@@ -14,7 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON_DIRECTORIES = ("assets", "bin", "commands", "scripts", "skills", "templates")
-COMMON_FILES = ("CHANGELOG.md", "LICENSE", "MIGRATION.md", "README.md")
+COMMON_FILES = (
+    "CHANGELOG.md", "LICENSE", "MIGRATION.md", "MIGRATION.en.md", "README.md", "README.en.md",
+)
 EXCLUDED_NAMES = {
     ".DS_Store",
     ".git",
