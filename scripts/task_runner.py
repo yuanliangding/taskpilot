@@ -204,10 +204,11 @@ def parse_status(path: Path) -> list[Status]:
             if task_id in running:
                 raise TaskPilotError("status.conflict", f"任务存在多个进行中记录：{task_id}")
             running.add(task_id)
-        for index, label in ((4, "开始时间"), (5, "结束时间"), (6, "关联提交")):
+        time_indexes = (2, 3, 4) if len(parts) == 7 else (4, 5, 6)
+        for index, label in zip(time_indexes, ("开始时间", "结束时间", "关联提交"), strict=True):
             if parts[index] != "-":
                 try:
-                    if index < 6:
+                    if index < time_indexes[-1]:
                         datetime.fromisoformat(parts[index])
                     elif not re.fullmatch(r"[0-9a-f]{7,64}", parts[index]):
                         raise ValueError
@@ -319,16 +320,21 @@ class Git:
         self.run("fetch", config.remote)
         self.pull()
 
+    def upstream_branch(self, config: Config) -> str:
+        upstream = self.require_upstream(config)
+        return upstream[len(config.remote) + 1:]
+
     def push(self, config: Config) -> None:
         """Push, then rebase and retry if another executor advanced the branch."""
+        upstream = self.require_upstream(config)
         try:
-            self.run("push", config.remote, "HEAD")
+            self.run("push", config.remote, f"HEAD:refs/heads/{self.upstream_branch(config)}")
             return
         except TaskPilotError:
             pass
         self.run("fetch", config.remote)
         local = self.run("rev-parse", "HEAD")
-        remote = self.run("rev-parse", f"{config.remote}/{self.branch()}", check=False)
+        remote = self.run("rev-parse", upstream, check=False)
         if local == remote:
             return
         self.pull()
@@ -362,19 +368,19 @@ class Git:
             commit = self.run("commit-tree", tree, "-p", base, "-m", message)
         finally:
             Path(index_name).unlink(missing_ok=True)
-        branch = self.branch()
+        upstream = self.require_upstream(config)
         try:
-            self.run("push", config.remote, f"{commit}:refs/heads/{branch}")
+            self.run("push", config.remote, f"{commit}:refs/heads/{self.upstream_branch(config)}")
         except TaskPilotError:
             self.run("fetch", config.remote)
-            remote = self.run("rev-parse", f"{config.remote}/{branch}", check=False)
+            remote = self.run("rev-parse", upstream, check=False)
             if remote == commit:
                 pass
             elif remote != base:
                 return None
             else:
                 raise
-        self.run("update-ref", "-m", message, f"refs/heads/{branch}", commit, base)
+        self.run("update-ref", "-m", message, f"refs/heads/{self.branch()}", commit, base)
         atomic_write(config.status, text)
         self.run("add", "--", relative)
         return commit
@@ -653,9 +659,12 @@ def _cas_status(
         if commit is not None:
             return commit
         if allow_dirty:
-            raise TaskPilotError(
-                "worktree.dirty", "远端已更新且工作区有未提交改动，请人工同步后再重试", 3
-            )
+            if not git.clean():
+                raise TaskPilotError(
+                    "worktree.dirty", "远端已更新且工作区有未提交改动，请人工同步后再重试", 3
+                )
+            git.sync(config)
+            continue
         git.sync(config)
     raise TaskPilotError("task.contended", "远端状态持续更新，请重新领取", 4)
 

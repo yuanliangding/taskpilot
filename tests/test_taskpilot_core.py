@@ -118,6 +118,20 @@ class TestFormats:
         assert [row.state for row in rows] == ["待执行", "已就绪", "已就绪"]
         assert core.parse_status(tmp_path / "missing.md") == []
 
+    def test_legacy_running_and_completed_timestamps(self, tmp_path: Path) -> None:
+        status = tmp_path / "status.md"
+        status.write_text(
+            core.LEGACY_STATUS_HEADER + "\n"
+            "TASK-0001 | 执行中 | 2026-11-27 10:00:00 +08:00 | - | - | agent@host:a | -\n"
+            "TASK-0002 | 已完成 | 2026-11-27 10:00:00 +08:00 | "
+            "2026-11-27 11:00:00 +08:00 | abc1234 | agent@host:a | 通过\n",
+            encoding="utf-8",
+        )
+        rows = core.parse_status(status)
+        assert rows[0].state == "进行中" and rows[0].executor == "agent@host:a"
+        assert rows[1].state == "已完成" and rows[1].commit == "abc1234"
+        assert rows[1].note == "通过"
+
     @pytest.mark.parametrize(
         "text",
         [
@@ -504,6 +518,20 @@ class TestLifecycle:
             assert any(row.task_id == "TASK-0001" and row.state == "已就绪" for row in rows)
             assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
 
+    def test_claim_uses_upstream_branch_when_local_name_differs(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        git(repo, "branch", "-m", "worker")
+        activate(repo)
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+        assert " | 进行中 | " in git(remote, "show", "main:docs/tasks/status.md")
+        assert git(remote, "show-ref", "--verify", "refs/heads/worker", check=False) == ""
+        (repo / "result.txt").write_text("done\n", encoding="utf-8")
+        commit(repo, "feat: implement on renamed branch", "Taskpilot-Task: TASK-0001")
+        assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+        assert git(remote, "show-ref", "--verify", "refs/heads/worker", check=False) == ""
+
     def test_complete_push_failure_preserves_running_state(
         self, remote: Path, tmp_path: Path, monkeypatch
     ) -> None:
@@ -528,6 +556,31 @@ class TestLifecycle:
         assert status_rows(repo)[0].state == "进行中"
         assert " | 已完成 | " not in git(remote, "show", "main:docs/tasks/status.md")
         assert core.complete(args(repo, "complete", task="TASK-0001", note="通过"))["result"] == "completed"
+
+    def test_fail_retries_remote_competition_when_worktree_is_clean(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        core.claim(args(repo, "claim"))
+        writer = clone(remote, "writer", tmp_path)
+        original = core.Git.publish_status
+        injected = False
+
+        def advance_remote(git_instance: Any, *args: object, **kwargs: object) -> str | None:
+            nonlocal injected
+            if not injected:
+                injected = True
+                (writer / "remote.txt").write_text("remote\n", encoding="utf-8")
+                commit(writer, "test: advance remote")
+                git(writer, "push")
+            return original(git_instance, *args, **kwargs)
+
+        monkeypatch.setattr(core.Git, "publish_status", advance_remote)
+        assert core.fail(args(repo, "fail", task="TASK-0001", reason="同步竞争"))["result"] == "failed"
+        assert status_rows(repo)[0].state == "失败"
+        assert " | 失败 | " in git(remote, "show", "main:docs/tasks/status.md")
+        assert (repo / "remote.txt").is_file()
 
     def test_simultaneous_registration_has_one_winner(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
         first = clone(remote, "first", tmp_path)
