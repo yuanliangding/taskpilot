@@ -40,6 +40,7 @@ from task_routing import (  # noqa: E402
 CONFIG_NAME = ".taskpilot.toml"
 DEFAULT_TASKS = "taskpilot/tasks.md"
 DEFAULT_STATUS = "taskpilot/status.md"
+DEFAULT_TASK_DETAIL = "tasks/TASK-0001.md"
 STATES = ("已就绪", "进行中", "已完成", "失败")
 LEGACY_STATES = {"待执行": "待执行", "执行中": "进行中"}
 TASK_ID = re.compile(r"TASK-[0-9]{4,}\Z")
@@ -118,7 +119,7 @@ class Config:
 
 
 def _require_trackable(config: Config, git: Git) -> None:
-    paths = [config.tasks, config.status]
+    paths = [config.tasks, config.status, *_task_detail_files(config.tasks)]
     if config.agents.exists() or config.routing.exists():
         paths.extend((config.agents, config.routing))
     git.require_trackable(config.root / CONFIG_NAME, *paths)
@@ -261,12 +262,12 @@ def _is_markdown_separator(cells: list[str]) -> bool:
     return len(cells) >= 2 and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
 
 
-def parse_tasks(path: Path) -> list[Task]:
+def _task_entries(path: Path) -> list[tuple[int, str, str]]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         raise TaskPilotError("tasks.read", f"任务文件无法读取：{exc}", 3) from exc
-    result: list[Task] = []
+    result: list[tuple[int, str, str]] = []
     seen: set[str] = set()
     for number, raw in enumerate(lines, 1):
         line = raw.strip()
@@ -284,7 +285,56 @@ def parse_tasks(path: Path) -> list[Task]:
         if parts[0] in seen:
             raise TaskPilotError("tasks.duplicate", f"任务 ID 重复：{parts[0]}")
         seen.add(parts[0])
-        result.append(Task(parts[0], parts[1], task_digest(parts[1])))
+        result.append((number, parts[0], parts[1]))
+    return result
+
+
+def _task_reference(path: Path, value: str) -> Path:
+    reference = value[1:]
+    if not reference:
+        raise TaskPilotError("tasks.reference", "任务说明引用不能为空", 3)
+    candidate = Path(reference)
+    if candidate.is_absolute():
+        raise TaskPilotError("tasks.reference", "任务说明引用必须使用相对路径", 3)
+    root = path.parent.resolve()
+    resolved = (root / candidate).resolve()
+    git_dir = root / ".git"
+    if (
+        resolved == root
+        or not resolved.is_relative_to(root)
+        or resolved == git_dir
+        or git_dir in resolved.parents
+    ):
+        raise TaskPilotError("tasks.reference", "任务说明引用不能逃逸任务文件所在目录", 3)
+    return resolved
+
+
+def _task_description(path: Path, value: str) -> str:
+    if not value.startswith("@"):
+        return value
+    detail = _task_reference(path, value)
+    try:
+        description = detail.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError) as exc:
+        raise TaskPilotError("tasks.reference", f"任务说明文件无法读取：{detail}", 3) from exc
+    if not description:
+        raise TaskPilotError("tasks.reference", f"任务说明文件不能为空：{detail}", 3)
+    return description
+
+
+def _task_detail_files(path: Path) -> list[Path]:
+    return [
+        _task_reference(path, value)
+        for _, _, value in _task_entries(path)
+        if value.startswith("@")
+    ]
+
+
+def parse_tasks(path: Path) -> list[Task]:
+    result: list[Task] = []
+    for _, task_id, value in _task_entries(path):
+        description = _task_description(path, value)
+        result.append(Task(task_id, description, task_digest(description)))
     return result
 
 
@@ -724,10 +774,11 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     sidecar = tasks.parent.relative_to(root)
     agents = _inside(root, getattr(args, "agents", str(sidecar / "agents.toml")), "agents")
     routing = _inside(root, getattr(args, "routing", str(sidecar / "routing.toml")), "routing")
-    targets = [root / CONFIG_NAME, tasks, status, agents, routing]
+    detail = _inside(tasks.parent, DEFAULT_TASK_DETAIL, "task_detail")
+    targets = [root / CONFIG_NAME, tasks, status, agents, routing, detail]
     git.require_trackable(*targets)
     if len(set(targets)) != len(targets):
-        raise TaskPilotError("init.paths", "任务、状态与路由文件路径必须互不相同")
+        raise TaskPilotError("init.paths", "初始文件路径必须互不相同")
     for path in targets:
         if path.exists() or path.is_symlink():
             raise TaskPilotError("init.exists", f"拒绝覆盖已有文件：{path.relative_to(root)}")
@@ -741,6 +792,7 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
         (template / "status.md").read_text(encoding="utf-8"),
         (template / "agents.toml").read_text(encoding="utf-8"),
         (template / "routing.toml").read_text(encoding="utf-8"),
+        (template / "task_detail.md").read_text(encoding="utf-8"),
     ]
     for path, content in zip(targets[1:], contents, strict=True):
         atomic_write(path, content)

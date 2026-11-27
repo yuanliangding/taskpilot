@@ -412,3 +412,4 @@ class TestPackaging:
         assert (repo / ".taskpilot.toml").is_file()
         assert (repo / "taskpilot/agents.toml").is_file()
         assert (repo / "taskpilot/routing.toml").is_file()
+        assert (repo / "taskpilot/tasks/TASK-0001.md").is_file()

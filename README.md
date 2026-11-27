@@ -30,6 +30,7 @@ TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状�
 项目中的工作目录默认包含：
 
 - `taskpilot/tasks.md`：你维护的不可变任务清单。
+- `taskpilot/tasks/`：复杂任务的独立说明文件；初始化时包含一个问候 Demo。
 - `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。
 - `taskpilot/agents.toml`：工具、模型、能力与错峰时间窗口。
 - `taskpilot/routing.toml`：每个任务的硬约束。
@@ -140,7 +141,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 /taskpilot start
 ```
 
-如果项目尚未初始化，任务精灵会自动检测并执行 `init --commit`：创建配置、任务、状态与路由文件，仅提交这五个文件并推送到 `origin`，然后继续启动。无需手工初始化或第一次提交推送。已有未推送提交或 `post-commit` Hook 时会拒绝自动初始化，避免顺带发布或触发项目逻辑。
+如果项目尚未初始化，任务精灵会自动检测并执行 `init --commit`：创建配置、任务、状态、路由文件和问候 Demo，仅提交这些初始文件并推送到 `origin`，然后继续启动。无需手工初始化或第一次提交推送。已有未推送提交或 `post-commit` Hook 时会拒绝自动初始化，避免顺带发布或触发项目逻辑。
 
 若初始化提交成功但推送失败，本地提交会保留；按错误提示中的 `git push` 命令重试后，再执行 `/taskpilot start`。
 
@@ -156,7 +157,15 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 | TASK-0003 | 更新安装文档 |
 ```
 
-只能向表格末尾追加新 ID，不要修改、删除或重编号已有任务。旧的 `TASK-编号 | 任务描述` 行格式仍可读取。保存后提交推送；正在运行的队列会在下次同步时读取到新任务。
+只能向表格末尾追加新 ID，不要修改、删除或重新编号已有任务。旧的 `TASK-编号 | 任务描述` 行格式仍可读取。保存后提交推送；正在运行的队列会在下次同步时读取到新任务。
+
+复杂任务可以把完整描述写入单独文件，表格中只保留引用：
+
+```text
+| TASK-0004 | @tasks/TASK-0004.md |
+```
+
+同时在 `taskpilot/tasks/TASK-0004.md` 中编写任务内容。引用路径相对于 `tasks.md` 所在目录，不能逃逸该目录；任务散列码按说明文件内容计算，因此认领后修改说明文件也会触发 `task.changed`。
 
 ### 手动初始化（可选）
 
@@ -166,7 +175,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，并自动提交推送。新项目的任务表格会预置一条无需修改文件的问候示例任务。只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
+会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml`、`taskpilot/routing.toml` 和 `taskpilot/tasks/TASK-0001.md`，并自动提交推送。新项目的任务表格会预置一条引用独立说明文件的问候示例任务，无需修改任何文件。只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
 
 ---
 
@@ -223,7 +232,7 @@ TaskPilot 不直接相信“我看到任务还没人做”，而是用两次可�
 
 状态发布使用 Git compare-and-swap：如果远端在期间前进，旧状态提交会被拒绝，工具重新读取远端后再决策。多个工具同时登记时，按工具编号字典序确定唯一获胜者，其余工具撤回自己的登记。
 
-任务描述带有 SHA-256 散列码。登记或执行后修改描述，会使散列码校验失败并阻断领取、恢复或完成。
+任务描述带有 SHA-256 散列码。登记或执行后修改描述，会使散列码校验失败并阻断领取、恢复或完成。若描述来自 `@相对路径.md` 引用，散列码按该说明文件的内容计算。
 
 ---
 

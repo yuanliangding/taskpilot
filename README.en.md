@@ -30,6 +30,7 @@ The TaskPilot core handles four things: reading tasks, filtering routes, publish
 The project working directory contains by default:
 
 - `taskpilot/tasks.md`: the immutable task list maintained by you.
+- `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
 - `taskpilot/status.md`: status and execution records maintained by TaskPilot.
 - `taskpilot/agents.toml`: tools, models, capabilities, and off-peak time windows.
 - `taskpilot/routing.toml`: hard constraints for each task.
@@ -140,7 +141,7 @@ Run the following in a Qoder or Cursor conversation:
 /taskpilot start
 ```
 
-If the project is not initialized, Agent Task Spirit detects this and runs `init --commit`: it creates the configuration, task, status, and routing files, commits only those five files, pushes them to `origin`, and then continues startup. No manual initialization or first commit/push is required. Automatic initialization is rejected when unpushed commits or a `post-commit` hook already exist, preventing unrelated publication or project logic from running.
+If the project is not initialized, Agent Task Spirit detects this and runs `init --commit`: it creates the configuration, task, status, and routing files plus the greeting demo, commits only these initial files, pushes them to `origin`, and then continues startup. No manual initialization or first commit/push is required. Automatic initialization is rejected when unpushed commits or a `post-commit` hook already exist, preventing unrelated publication or project logic from running.
 
 If the initialization commit succeeds but the push fails, the local commit is preserved. Retry the `git push` command shown in the error message, then run `/taskpilot start` again.
 
@@ -158,6 +159,14 @@ Edit `taskpilot/tasks.md` and add one immutable task per row in the Markdown tab
 
 Append new IDs only at the end of the table. Do not modify, delete, or renumber existing tasks. The legacy `TASK-0001 | Description` line format is still readable. Save, commit, and push; a running queue reads new tasks during its next synchronization.
 
+For a complex task, write the full description in a standalone file and keep only a reference in the table:
+
+```text
+| TASK-0004 | @tasks/TASK-0004.md |
+```
+
+Write the task content in `taskpilot/tasks/TASK-0004.md`. Reference paths are relative to the directory containing `tasks.md` and cannot escape it. The task digest is calculated from the referenced file content, so editing that file after a claim also triggers `task.changed`.
+
 ### Manual Initialization (Optional)
 
 You can also run the following from the project root:
@@ -166,7 +175,7 @@ You can also run the following from the project root:
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-This creates `.taskpilot.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, and `taskpilot/routing.toml`, then commits and pushes automatically. New projects include a greeting example task in the task table that requires no file changes. Running `init` without `--commit` only creates the files; you commit them yourself.
+This creates `.taskpilot.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, `taskpilot/routing.toml`, and `taskpilot/tasks/TASK-0001.md`, then commits and pushes automatically. New projects include a greeting example task that references a standalone description file and requires no file changes. Running `init` without `--commit` only creates the files; you commit them yourself.
 
 ---
 
@@ -223,7 +232,7 @@ TaskPilot does not simply trust “I see that nobody is doing this task.” It u
 
 Status publication uses Git compare-and-swap. If the remote advances in the meantime, the stale status commit is rejected and the tool rereads the remote before deciding what to do. When multiple tools register simultaneously, lexicographic executor ID order selects one winner; the others withdraw their registrations.
 
-Task descriptions carry a SHA-256 digest. Changing a description after registration or execution causes digest validation to fail and blocks claiming, resuming, or completion. The workflow then completes the task only when the existing work remains valid; otherwise it runs `release TASK-0001` to return the task to the pending state instead of leaving it locked.
+Task descriptions carry a SHA-256 digest. Changing a description after registration or execution causes digest validation to fail and blocks claiming, resuming, or completion. When a description comes from an `@relative-path.md` reference, the digest is calculated from that file's content. The workflow then completes the task only when the existing work remains valid; otherwise it runs `release TASK-0001` to return the task to the pending state instead of leaving it locked.
 
 ---
 

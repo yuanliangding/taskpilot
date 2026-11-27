@@ -115,6 +115,36 @@ class TestFormats:
 
         assert [(task.task_id, task.description) for task in parsed] == [("TASK-0001", "做一件事")]
 
+    def test_task_reference_reads_detail_file(self, tmp_path: Path) -> None:
+        detail = tmp_path / "tasks" / "TASK-0001.md"
+        detail.parent.mkdir()
+        detail.write_text("# 复杂任务\n\n请先阅读设计文档，再实施改动。\n", encoding="utf-8")
+        tasks = tmp_path / "tasks.md"
+        tasks.write_text("| TASK-0001 | @tasks/TASK-0001.md |\n", encoding="utf-8")
+
+        parsed = core.parse_tasks(tasks)
+
+        assert parsed[0].description == "# 复杂任务\n\n请先阅读设计文档，再实施改动。"
+        assert parsed[0].digest == core.hashlib.sha256(parsed[0].description.encode()).hexdigest()
+
+    @pytest.mark.parametrize("reference", ["@../outside.md", "@/outside.md", "@"])
+    def test_task_reference_rejects_unsafe_paths(self, tmp_path: Path, reference: str) -> None:
+        tasks = tmp_path / "tasks.md"
+        tasks.write_text(f"TASK-0001 | {reference}\n", encoding="utf-8")
+        with pytest.raises(core.TaskPilotError, match="任务说明引用"):
+            core.parse_tasks(tasks)
+
+    @pytest.mark.parametrize("content", [None, ""])
+    def test_task_reference_requires_nonempty_file(self, tmp_path: Path, content: str | None) -> None:
+        tasks = tmp_path / "tasks.md"
+        tasks.write_text("TASK-0001 | @tasks/TASK-0001.md\n", encoding="utf-8")
+        if content is not None:
+            detail = tmp_path / "tasks" / "TASK-0001.md"
+            detail.parent.mkdir()
+            detail.write_text(content, encoding="utf-8")
+        with pytest.raises(core.TaskPilotError, match="任务说明文件"):
+            core.parse_tasks(tasks)
+
     @pytest.mark.parametrize("text", ["TASK-1 | bad\n", "TASK-0001 | a | b\n", "TASK-0001 |\n"])
     def test_invalid_task_lines(self, tmp_path: Path, text: str) -> None:
         path = tmp_path / "tasks.md"
@@ -197,9 +227,12 @@ class TestFormats:
         ))
 
         tasks = core.parse_tasks(tmp_path / "taskpilot/tasks.md")
+        detail = tmp_path / "taskpilot/tasks/TASK-0001.md"
 
+        assert detail.is_file()
+        assert "@tasks/TASK-0001.md" in (tmp_path / "taskpilot/tasks.md").read_text(encoding="utf-8")
         assert [(task.task_id, task.description) for task in tasks] == [
-            ("TASK-0001", "你好！这是 TaskPilot 的问候示例任务，无需修改任何文件。")
+            ("TASK-0001", detail.read_text(encoding="utf-8").strip())
         ]
 
     def test_init_refuses_overwrite(self, tmp_path: Path) -> None:
@@ -221,6 +254,16 @@ class TestFormats:
             core.init_project(args(
                 tmp_path, "init", tasks="ignored/tasks.md", status="ignored/status.md"
             ))
+
+    def test_referenced_task_detail_must_not_be_ignored(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(
+            tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+        ))
+        (tmp_path / ".gitignore").write_text("taskpilot/tasks/\n", encoding="utf-8")
+
+        with pytest.raises(core.TaskPilotError, match="忽略"):
+            core._require_trackable(core.Config.load(tmp_path), core.Git(tmp_path))
 
     def test_init_commit_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["init", "--commit"]).commit is True
@@ -252,6 +295,7 @@ class TestLifecycle:
         assert result["committed"] == "true" and result["pushed"] == "true"
         assert (repo / core.CONFIG_NAME).is_file()
         assert (repo / "docs/tasks/tasks.md").is_file()
+        assert (repo / "docs/tasks/tasks/TASK-0001.md").is_file()
         assert (repo / "docs/tasks/agents.toml").is_file()
         assert (repo / "docs/tasks/routing.toml").is_file()
         assert git(repo, "status", "--porcelain") == ""
@@ -341,6 +385,7 @@ class TestLifecycle:
         for name in (
             core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+            "docs/tasks/tasks/TASK-0001.md",
         ):
             (repo / name).unlink()
         commit(repo, "test: remove taskpilot config")
@@ -358,6 +403,7 @@ class TestLifecycle:
         assert git(repo, "status", "--porcelain") == ""
         assert not (repo / core.CONFIG_NAME).exists()
         assert not (repo / "docs/tasks/agents.toml").exists()
+        assert not (repo / "docs/tasks/tasks/TASK-0001.md").exists()
 
     def test_init_push_failure_preserves_local_commit_with_recovery_hint(
         self, remote: Path, tmp_path: Path, monkeypatch
@@ -366,6 +412,7 @@ class TestLifecycle:
         for name in (
             core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+            "docs/tasks/tasks/TASK-0001.md",
         ):
             (repo / name).unlink()
         commit(repo, "test: remove taskpilot config")
@@ -392,6 +439,7 @@ class TestLifecycle:
         for name in (
             core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+            "docs/tasks/tasks/TASK-0001.md",
         ):
             (repo / name).unlink()
         commit(repo, "test: remove taskpilot config")
@@ -417,6 +465,7 @@ class TestLifecycle:
         for name in (
             core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+            "docs/tasks/tasks/TASK-0001.md",
         ):
             (repo / name).unlink()
         (repo / "README.md").write_text("seed\n", encoding="utf-8")

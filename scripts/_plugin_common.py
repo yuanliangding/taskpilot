@@ -55,7 +55,7 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         "scripts/task_runner.py", "scripts/task_routing.py", "scripts/install.py", "scripts/uninstall.py",
         "scripts/_plugin_common.py", "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
-        "templates/agents.toml", "templates/routing.toml",
+        "templates/task_detail.md", "templates/agents.toml", "templates/routing.toml",
         "README.md", "MIGRATION.md", ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
     for relative in required:
