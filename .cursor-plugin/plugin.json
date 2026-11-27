@@ -3,6 +3,11 @@
   "displayName": "TaskPilot 任务领航员",
   "version": "0.1.0",
   "description": "Run a Git-synchronized task queue inside the current coding-agent conversation.",
+  "author": { "name": "TaskPilot contributors" },
+  "homepage": "https://gitee.com/yuanliangding/taskpilot",
+  "repository": "https://github.com/yuanliangding/taskpilot",
+  "license": "MIT",
+  "logo": "assets/logo.svg",
   "skills": "./skills/",
   "commands": "./commands/"
 }

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">TaskPilot</title>
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#172554"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <path d="M72 64h112a16 16 0 0 1 16 16v96a16 16 0 0 1-16 16H72a16 16 0 0 1-16-16V80a16 16 0 0 1 16-16Z" fill="#f8fafc"/>
+  <path d="M84 92h88M84 120h88M84 148h56" stroke="#0f766e" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="180" cy="164" r="34" fill="#f59e0b"/>
+  <path d="m164 164 11 11 22-24" fill="none" stroke="#172554" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
