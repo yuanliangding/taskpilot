@@ -247,7 +247,9 @@ class TestCursor:
         )
         (directory / "runner.lock").write_text("agent@test:1", encoding="utf-8")
         (directory / "session.json").write_text('{"active": false}\n', encoding="utf-8")
-        (directory / "runtime.json").write_text('{"phase": "waiting"}\n', encoding="utf-8")
+        (directory / "runtime.json").write_text(
+            '{"pid": 999999999, "phase": "stopped", "terminated": true}\n', encoding="utf-8"
+        )
         assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
 
         result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")

@@ -1,0 +1,96 @@
+# TaskPilot (Agent Task Sprite)
+
+[中文](README.md) · [Guide](GUIDE.en.md)
+
+TaskPilot connects a task queue to your current Qoder or Cursor conversation: you add tasks in order, and the agent claims, implements, verifies, and synchronizes them one by one. It **does not launch a background agent or require a resident process**. When you close the IDE, the loop stops and resumes from its persisted state the next time you invoke it.
+
+Public repositories: [Gitee](https://gitee.com/yuanliangding/taskpilot) · [GitHub](https://github.com/yuanliangding/taskpilot).
+
+<img src="assets/logo.svg" alt="TaskPilot Agent Task Sprite: the user-provided original artwork, converted to icon formats without changing its content" width="96" />
+
+## When to Use It
+
+- You have multiple computers or AI tools and want tasks to move between them in order instead of duplicating work.
+- You do not want to watch an agent continuously and still need visibility into progress while away.
+- You want tasks, executors, and status to stay in the project so you can pause, resume, or hand work over at any time.
+
+## Why I Built It
+
+I use one computer at home and another at work, and I switch between documentation, design, coding, and other kinds of tasks throughout the day. Different AI tools and models excel at different things, and some models offer off-peak optimizations in the evening. Letting the right tool handle the right task at the right time can move work forward faster and at lower cost.
+
+However, I do not want progress to depend on someone sitting beside a computer. When I am away, I still want to see what every machine is working on. That requires a remote communication approach that works across Linux, Windows, and mobile devices.
+
+Agent Task Sprite was built for this problem: tasks, execution profiles, and status live in the project working directory, while a Git remote acts as the communication backbone. The current AI agent picks up tasks in sequence. No matter whether a task runs on my home or work computer, I can use the same queue to inspect progress, pause, or resume it.
+
+## Quick Start
+
+### 1. Install
+
+You need Bash, `curl`, Git, Python 3.11+, and an installed Qoder or Cursor. Open a terminal at the root of the target Git project and choose the command that matches your network:
+
+```bash
+# Gitee (recommended in China)
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
+
+# GitHub public repository
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
+```
+
+After installation, run `/plugins reload` or restart the Qoder CLI. In Cursor, run `Developer: Reload Window` or restart the application. See the [guide](GUIDE.en.md#installation-upgrade-and-uninstall) for upgrade, uninstall, and source installation options.
+
+Qoder uses `project` scope by default, so TaskPilot is visible only in the current project. Explicitly adding `--scope user` installs it globally and makes it visible in every project; this is usually unnecessary. Installing the plugin does not initialize a project or write a task queue into any other project.
+
+### 2. Start the Queue
+
+Run the following in a Qoder or Cursor conversation:
+
+```text
+/taskpilot start
+```
+
+If the project is not initialized, Agent Task Spirit creates the configuration, task, status, and routing files plus the greeting demo, commits and pushes them to `origin`, and then continues startup. Automatic initialization is rejected when unpushed commits or a `post-commit` hook already exist, preventing unrelated publication or project logic from running.
+
+### 3. Stop and Resume
+
+| Conversation command | Purpose |
+| --- | --- |
+| `/taskpilot start` | Start or resume the queue; initializes when needed and resumes first if stopped |
+| `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
+| `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
+| `/taskpilot resume` | Resume an initialized, stopped queue |
+
+`stop` does not forcibly interrupt the current task. The current task can still finish or fail before the loop exits. Closing the IDE session also stops the loop without losing state. Use `/taskpilot start` or `/taskpilot resume` to continue after stopping.
+
+### 4. Add Tasks
+
+Edit `taskpilot/tasks.md` and add one immutable task per row in the Markdown table:
+
+```text
+| Task ID | Description |
+| --- | --- |
+| TASK-0001 | Add unit tests for the login API |
+| TASK-0002 | Fix the mobile navigation bar overlay |
+| TASK-0003 | Update the installation guide |
+```
+
+Append new IDs only at the end of the table. Do not modify, delete, or renumber existing tasks. Save, commit, and push; a running queue reads new tasks during its next synchronization.
+
+For a complex task, write the full description in a standalone file and keep only an `@relative-path.md` reference in the table. For example, use `| TASK-0004 | @tasks/TASK-0004.md |` and write the content in `taskpilot/tasks/TASK-0004.md`. See the [guide](GUIDE.en.md) for formats, routing, and recovery details.
+
+## Where the Data Lives
+
+- `taskpilot/config.toml`: project configuration; both default and custom task directories use this path.
+- `taskpilot/tasks.md`: the immutable task list maintained by you.
+- `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
+- `taskpilot/status.md`: status and execution records maintained by TaskPilot.
+- `taskpilot/agents.toml`: tools, models, capabilities, and off-peak time windows.
+- `taskpilot/routing.toml`: hard constraints for each task.
+- `taskpilot/README.md` and `taskpilot/AGENTS.md`: workspace purpose, commit requirements, and AI-tool boundaries.
+
+`taskpilot/` is dedicated to TaskPilot. It is not a directory for business documentation, system design, or source code. Commit and push the entire directory with the project; do not add it to `.gitignore`. This lets computers and agents collaborate through the same remote queue. Other AI tools should read its `AGENTS.md`, `tasks.md`, and `status.md` before starting work.
+
+Session locks, temporary indexes, and hook hashes live in `.git/taskpilot/`. They are local-only and must not be committed. Uninstall preserves the project workspace and removes only local runtime files verified as TaskPilot-managed and inactive. Active sessions or manually modified hooks are preserved and reported.
+
+## Learn More
+
+- [Guide](GUIDE.en.md): architecture, full commands, task formats, routing, failure recovery, and FAQ.

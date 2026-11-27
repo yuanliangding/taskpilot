@@ -1,0 +1,13 @@
+{
+  "name": "taskpilot",
+  "displayName": "TaskPilot Agent任务精灵",
+  "version": "0.3.0",
+  "description": "Run a Git-synchronized task queue inside the current coding-agent conversation.",
+  "author": { "name": "TaskPilot contributors" },
+  "homepage": "https://gitee.com/yuanliangding/taskpilot",
+  "repository": "https://gitee.com/yuanliangding/taskpilot.git",
+  "license": "MIT",
+  "keywords": ["qoder-plugin", "task-queue", "git", "vibe-coding"],
+  "skills": "./skills/",
+  "commands": "./commands/"
+}

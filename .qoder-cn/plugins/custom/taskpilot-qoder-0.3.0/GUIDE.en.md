@@ -1,0 +1,426 @@
+# TaskPilot Guide
+
+[Back to README](README.en.md) · [中文指南](GUIDE.md)
+
+This guide covers architecture, full commands, task formats, routing, and recovery. For a quick introduction, start with the [README](README.en.md).
+
+## How It Works
+
+The TaskPilot core handles four things: reading tasks, filtering routes, publishing status, and synchronizing Git. The current IDE agent performs the actual code changes and project verification.
+
+![How Agent Task Spirit works](assets/architecture.svg)
+
+The project working directory contains by default:
+
+- `taskpilot/config.toml`: project configuration; both default and custom task directories use this path.
+- `taskpilot/tasks.md`: the immutable task list maintained by you.
+- `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
+- `taskpilot/status.md`: status and execution records maintained by TaskPilot.
+- `taskpilot/agents.toml`: tools, models, capabilities, and off-peak time windows.
+- `taskpilot/routing.toml`: hard constraints for each task.
+- `taskpilot/README.md` and `taskpilot/AGENTS.md`: workspace purpose, commit requirements, and AI-tool boundaries.
+
+Tasks advance in file order. The core first registers candidate executors, then confirms a single owner, and only then hands the task to the current agent. Status is synchronized through the Git remote, so different computers and tools can share one queue.
+
+### Workspace Boundaries and Collaboration
+
+`taskpilot/` is dedicated to TaskPilot. It is not a directory for business documentation, system design, source code, or temporary drafts. Business changes belong in the project's normal directories.
+
+- Initialization creates `README.md` and `AGENTS.md`. Other AI tools should read them together with `tasks.md` and `status.md` before writing documentation, design, or code, so registered and running tasks are not ignored.
+- Commit and push the entire workspace with the project; do not add it to `.gitignore`. This is required for agents in different locations to share one queue.
+- Do not edit `status.md` manually, bypass the claim handshake or routing constraints, or place business files in the workspace.
+- `.git/taskpilot/` contains local session locks, temporary indexes, and hook hashes. It is never committed.
+- With a custom `--tasks` directory, configuration still lives at `taskpilot/config.toml`. Tasks, status, and agent profiles are placed in the selected directory, where `README.md` and `AGENTS.md` are also generated.
+
+## Installation, Upgrade, and Uninstall
+
+### Requirements
+
+- Bash, `curl`, Git, and Python 3.11+
+- Qoder or Cursor installed
+
+A Git branch, upstream, author identity, and clean working tree are **runtime requirements for starting tasks**, not requirements for installing the plugin itself.
+
+### One-Click Installation
+
+Open a terminal at the root of the target Git project and choose the command that matches your network:
+
+```bash
+# Gitee (recommended in China)
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
+
+# GitHub public repository
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
+```
+
+The script detects the host automatically:
+
+- Qoder: installs at `project` scope by default and is visible only in the current project.
+- Cursor: installs to `~/.cursor/plugins/local/taskpilot/`. Plugin files live in the user directory, but task data still belongs only to the current project.
+
+Qoder's `user` scope is global and makes TaskPilot visible in every project when explicitly selected. Installation, upgrade, and uninstall operate only on host plugin files. They do not initialize a project or copy project task data into other projects.
+
+You can also specify the host explicitly:
+
+```bash
+# Qoder, project scope by default
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder
+
+# Qoder, only when global visibility is intentionally required
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope user
+
+# Cursor
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor
+
+# Pin a version
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --ref v0.3.0
+
+# Preview only; do not modify the host
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --dry-run
+```
+
+After installation:
+
+- Qoder: run `/plugins reload` or restart the CLI.
+- Cursor: run `Developer: Reload Window` or restart the application.
+
+### Upgrade
+
+```bash
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --upgrade
+```
+
+Installing the same version again is safe and reports `already-installed`. Upgrading replaces only plugin files; it does not delete `taskpilot/` data in your project.
+
+### Uninstall
+
+Use the same script with `--uninstall`:
+
+```bash
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --uninstall
+```
+
+Specify the same host and scope used during installation:
+
+```bash
+# Qoder, project by default; use --scope user here if that was used during installation
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --uninstall
+
+# Cursor
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor --uninstall
+
+# Preview uninstall
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --uninstall --dry-run
+```
+
+Uninstalling **does not delete** the project's `taskpilot/` workspace. For the current project, it also removes inactive managed hooks, session locks, session files, and temporary indexes only when their hashes validate. Active or unrecognized sessions, manually modified hooks, and symbolic links are preserved and reported. Repeated uninstalls report `not-installed`. Cursor uninstall refuses modified installation files or invalid receipts. If installation files were manually removed but the receipt is still valid, it removes the remaining receipt and empty directories.
+
+You can also preview or clean project runtime state without uninstalling the plugin:
+
+```bash
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+```
+
+### Manual Installation / Uninstallation from Source
+
+```bash
+# Install
+python3 /path/to/taskpilot/scripts/install.py --host qoder --repo /path/to/project
+python3 /path/to/taskpilot/scripts/install.py --host cursor --scope local --repo /path/to/project
+
+# Uninstall
+python3 /path/to/taskpilot/scripts/uninstall.py --host qoder --repo /path/to/project
+python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --repo /path/to/project
+```
+
+## First Use
+
+Before starting, make sure the current branch is not detached, Git author identity is configured, the working tree is clean, and no merge, rebase, or cherry-pick is in progress. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml`.
+
+### Automatic Initialization
+
+Run `/taskpilot start` in a Qoder or Cursor conversation. If the project is not initialized, Agent Task Spirit runs `init --commit`: it creates the configuration, task, status, and routing files plus the greeting demo, commits only these initial files, pushes them to `origin`, and then continues startup.
+
+If the initialization commit succeeds but the push fails, the local commit is preserved. Retry the `git push` command shown in the error message, then run `/taskpilot start` again.
+
+### Manual Initialization
+
+You can also run the following from the project root:
+
+```bash
+python3 /path/to/taskpilot/scripts/task_runner.py init --commit
+```
+
+This creates `taskpilot/config.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, `taskpilot/routing.toml`, `taskpilot/README.md`, `taskpilot/AGENTS.md`, and `taskpilot/tasks/TASK-0001.md`, then commits and pushes automatically. New projects include a greeting example task that references a standalone description file and requires no file changes.
+
+Running `init` without `--commit` only creates the files; you commit them yourself.
+
+## Task File Format
+
+### Regular Tasks
+
+Edit `taskpilot/tasks.md` and add one immutable task per row in the Markdown table:
+
+```text
+| Task ID | Description |
+| --- | --- |
+| TASK-0001 | Add unit tests for the login API |
+| TASK-0002 | Fix the mobile navigation bar overlay |
+| TASK-0003 | Update the installation guide |
+```
+
+Append new IDs only at the end of the table. Do not modify, delete, or renumber existing tasks. The legacy `TASK-0001 | Description` line format is still readable. Save, commit, and push; a running queue reads new tasks during its next synchronization.
+
+### Standalone Descriptions
+
+For a complex task, write the full description in a standalone file and keep only a reference in the table:
+
+```text
+| TASK-0004 | @tasks/TASK-0004.md |
+```
+
+Write the task content in `taskpilot/tasks/TASK-0004.md`. Reference paths are relative to the directory containing `tasks.md` and cannot escape it. The task digest is calculated from the referenced file content, so editing that file after a claim also triggers `task.changed`.
+
+The description file can be a complete Markdown document with background, goals, constraints, and acceptance criteria without conflicting with the task table format.
+
+## Daily Commands
+
+| Conversation command | Purpose |
+| --- | --- |
+| `/taskpilot start` | Start or resume the queue; initializes, commits, and pushes when needed, and resumes first if stopped |
+| `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
+| `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
+| `/taskpilot resume` | Resume an initialized, stopped queue; does not initialize a new project |
+| `/taskpilot retry TASK-0001` | Retry a failed task |
+
+### Stop Semantics
+
+`stop` does not forcibly kill a process:
+
+1. It immediately publishes the `Taskpilot: stop` signal.
+2. If no task is running, it removes the hook and session lock.
+3. If a task is running, it lets the task finish or fail before leaving the loop.
+4. Closing the IDE session also stops the loop without losing state.
+
+After stopping, use `/taskpilot start` or `/taskpilot resume` to continue.
+
+### Use the Core Directly
+
+If you do not want to use the slash command, you can run the core directly:
+
+```bash
+python3 /path/to/taskpilot/scripts/task_runner.py status
+python3 /path/to/taskpilot/scripts/task_runner.py init --commit
+python3 /path/to/taskpilot/scripts/task_runner.py activate
+python3 /path/to/taskpilot/scripts/task_runner.py claim
+python3 /path/to/taskpilot/scripts/task_runner.py stop
+python3 /path/to/taskpilot/scripts/task_runner.py resume
+python3 /path/to/taskpilot/scripts/task_runner.py deactivate
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+```
+
+`stop` and `resume` publish precise control signals through empty Git commits. They do not overwrite or clean up uncommitted work.
+
+## Two-Stage Claim Handshake
+
+TaskPilot does not simply trust “I see that nobody is doing this task.” It uses two pushable state commits to confirm execution ownership.
+
+![TaskPilot two-stage claim handshake](assets/handshake.svg)
+
+1. **Register**: after finding the first eligible task, write your own `Ready` record and push it.
+2. **Confirm**: synchronize with the remote again and verify that this is the only valid registration for the task.
+3. **Claim**: change the record to `Running` and push again.
+4. **Implement**: only after the second push succeeds does the core return `claimed`, allowing the agent to modify business files.
+5. **Complete**: after validating the task description, executor, and business commit, write `Completed` and push.
+
+Status publication uses Git compare-and-swap. If the remote advances in the meantime, the stale status commit is rejected and the tool rereads the remote before deciding what to do. When multiple tools register simultaneously, lexicographic executor ID order selects one winner; the others withdraw their registrations.
+
+Task descriptions carry a SHA-256 digest. Changing a description after registration or execution causes digest validation to fail and blocks claiming, resuming, or completion. When a description comes from an `@relative-path.md` reference, the digest is calculated from that file's content.
+
+## Tools, Models, and Off-Peak Routing
+
+### Which File Gets Which Setting
+
+Task descriptions and execution constraints are stored separately. Do not add tool, model, or time columns to `tasks.md`:
+
+| File | Contents | Example |
+| --- | --- | --- |
+| `taskpilot/tasks.md` | Immutable task list containing only task IDs and business descriptions | `TASK-0001 → Review the backend architecture` |
+| `taskpilot/agents.toml` | Models available to each tool, plus profile capabilities and availability | `tool = "qoder"`, `models = ["model-a"]` |
+| `taskpilot/routing.toml` | Who may start a task, with which model, and during which hours | `[tasks.TASK-0001]` |
+
+`routing.toml` is the task constraint file and links to `tasks.md` by task ID. Tasks without routing entries remain unrestricted, and adding a task does not require changing the task-table format.
+
+### Complete Example
+
+Suppose `TASK-0001` is a backend task that should start only under Qoder with `model-a`, during weekday off-peak hours from `18:00` to `08:00` the next morning.
+
+First, write only the business task in `taskpilot/tasks.md`:
+
+```text
+| Task ID | Description |
+| --- | --- |
+| TASK-0001 | Review the backend architecture and suggest improvements |
+```
+
+Complex tasks can still use an `@tasks/TASK-0001.md` reference to a standalone description. Do not put tools, models, or time windows in the description, because changing it changes the task digest.
+
+Second, declare tools, models, and execution profiles in `taskpilot/agents.toml`. This configuration matches the initialization template:
+
+```toml
+version = 1
+default_profile = "qoder-default"
+
+[hosts]
+qoder = "qoder-default"
+cursor = "cursor-default"
+
+[tools.qoder]
+models = ["model-a", "model-b"]
+
+[tools.cursor]
+models = ["model-c"]
+
+[capabilities]
+backend = "Backend development"
+frontend = "Frontend development"
+tests = "Testing and verification"
+
+[profiles.qoder-default]
+tool = "qoder"
+models = ["model-a"]
+capabilities = ["backend", "tests"]
+enabled = true
+
+[profiles.cursor-default]
+tool = "cursor"
+models = ["model-c"]
+capabilities = ["frontend", "tests"]
+enabled = true
+```
+
+`model-a`, `model-b`, and `model-c` are example identifiers. Replace them with your actual model names and keep `[tools.*].models` and `[profiles.*].models` consistent. TaskPilot only evaluates these declarations; it does not detect or switch the IDE's current model. Before starting the queue, the active agent's actual tool and model must match the selected profile.
+
+Third, set hard constraints by task ID in `taskpilot/routing.toml`:
+
+```toml
+version = 1
+
+[tasks.TASK-0001]
+tools = ["qoder"]
+models = ["model-a"]
+capabilities = ["backend"]
+
+[tasks.TASK-0001.schedule]
+timezone = "Asia/Shanghai"
+windows = [
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+]
+
+# Another task constrained by tool and model, but not by start time
+[tasks.TASK-0002]
+tools = ["cursor"]
+models = ["model-c"]
+```
+
+`TASK-0002` must already exist in `tasks.md`; otherwise validation reports an unknown task. If you want only one constraint, remove the other fields.
+
+### Tool and Model Fields
+
+| Field | Meaning | Example |
+| --- | --- | --- |
+| `tools` | Allowed tool identifiers | `tools = ["qoder"]` |
+| `models` | Allowed model identifiers | `models = ["model-a"]` |
+| `capabilities` | Allowed capabilities; the profile must have at least one | `capabilities = ["backend", "tests"]` |
+| `schedule` | Time windows in which the task may start | See below |
+
+Matching rules:
+
+- Values within one field use **OR**; different fields use **AND**. For example, `tools = ["qoder", "cursor"]` allows either tool, but when `models = ["model-a"]` is also present, the active profile must declare `model-a`.
+- A missing field is unrestricted; an explicit empty array never matches. `tools = []`, `models = []`, and `capabilities = []` are valid ways to disable matching.
+- `tools` references tools declared in `agents.toml`, `models` references models declared by any tool, and `capabilities` references declared capabilities. Typos prevent startup instead of silently allowing a task.
+- Model identifiers are matched globally, but the active profile's `models` must still contain at least one requested model.
+
+### Off-Peak Time Windows
+
+Time windows can be set in either a task route or an execution profile:
+
+```toml
+[tasks.TASK-0001.schedule]
+timezone = "Asia/Shanghai"
+windows = [
+  # Weekday nights; days identifies the start day of an overnight window
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+  # All weekend; multiple windows use OR
+  { days = ["sat", "sun"], start = "00:00", end = "24:00" },
+]
+```
+
+- `days` uses lowercase English: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`.
+- `start` is inclusive and `end` is exclusive. Both use 24-hour `HH:MM`; `24:00` is allowed only as an end time. Start and end cannot be equal.
+- `start < end` is a same-day window. `start > end` crosses midnight, and `days` refers to the starting day. For example, Friday `18:00` to `08:00` covers Friday night and Saturday morning.
+- Multiple `windows` use OR; `windows = []` means that level is never open.
+- IANA time zones such as `Asia/Shanghai` are recommended and handle daylight saving time. When omitted, `timezone` defaults to `localtime` on the machine running TaskPilot.
+- Task and profile windows are intersected. To constrain every task, add `[profiles.qoder-default.schedule]` to `agents.toml`; to constrain one task, add `[tasks.TASK-xxxx.schedule]` to `routing.toml`.
+
+### Runtime Behavior
+
+For the `TASK-0001` example above:
+
+- At Friday `17:59`, Qoder does not register the task. The queue reports idle and provides a retry time for the next window.
+- At Friday `18:00`, Qoder may enter the claim handshake only if tool, model, capability, and time constraints all match.
+- Cursor and profiles that do not declare `model-a` cannot claim the task.
+- Ineligible tasks leave no `Ready` record and do not block later eligible tasks.
+- Time windows control when a task may **start being claimed**. They do not forcibly interrupt a task already running when the window closes. If discounted pricing has a hard cutoff, configure a timeout in the host or an external runner.
+
+The initialization templates [agents.toml](templates/agents.toml) and [routing.toml](templates/routing.toml) also include examples that can be uncommented directly. After adding or changing an execution profile for the first time, run `/taskpilot stop` and then `/taskpilot start` to reactivate. Changing a claimed task's route during execution triggers `routing.changed`; safely release or fail the task before claiming it again.
+
+## Failures, Retries, and Safety Boundaries
+
+When implementation fails or errors such as `task.changed` or `routing.changed` occur, the workflow does not stop immediately. It synchronizes and checks the canonical task state first. If the existing commit is still valid, it completes the task; otherwise it runs `release TASK-0001` to return the task to pending so the current or another agent can continue. Uncommitted work is preserved and is not rolled back automatically.
+
+Tasks explicitly marked as failed can be retried:
+
+```text
+/taskpilot retry TASK-0001
+```
+
+Failures are not rolled back automatically and are not retried infinitely.
+
+TaskPilot does not:
+
+- stash, restore, clean, force-push, or resolve Git conflicts automatically;
+- overwrite existing hooks or unmanaged Cursor installations;
+- bypass tool, model, capability, or time-window constraints;
+- begin implementation after a registration or claim push fails;
+- print remote URLs or write credentials to logs.
+
+Startup is rejected when the working tree is dirty, HEAD is detached, an upstream is missing, or a Git operation is unfinished. Conflict artifacts are preserved as-is.
+
+## FAQ
+
+**Why reload after installation?**
+
+The host caches the plugin list at startup. Run `/plugins reload` in Qoder or `Developer: Reload Window` in Cursor, or simply restart the application.
+
+**Does stopping interrupt the current task?**
+
+No. Stopping prevents new tasks from starting; the current task can still finish or fail.
+
+**Why can I see TaskPilot in another project?**
+
+Check whether Qoder was explicitly installed with `--scope user`. That scope is global; the default `project` scope affects only the current project. The current installer warns when it detects a legacy `user` installation but never removes a global plugin automatically. Uninstall the old global installation with `--scope user --uninstall`, then reinstall with the default command.
+
+**Does uninstalling delete my tasks?**
+
+No. The project's `taskpilot/` workspace is preserved. Uninstall only additionally removes inactive managed runtime state in the current project.
+
+**Why does reinstalling not overwrite anything?**
+
+Installing the same version is idempotent. Only an explicit `--upgrade` upgrades a managed installation.
+
+**Which hosts are supported?**
+
+Qoder and Cursor are currently supported. They share the same Python core.

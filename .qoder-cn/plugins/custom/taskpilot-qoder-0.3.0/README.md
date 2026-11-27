@@ -1,0 +1,96 @@
+# TaskPilot（Agent任务精灵）
+
+[English](README.en.md) · [使用详解](GUIDE.md)
+
+TaskPilot 把任务清单接入当前 Qoder / Cursor 对话：你按顺序写任务，Agent 逐个领取、实施、验证并同步状态。它**不启动后台 Agent，也不需要常驻进程**；关闭 IDE 后循环停止，下次调用从已保存的状态继续。
+
+公共仓库：[Gitee](https://gitee.com/yuanliangding/taskpilot) · [GitHub](https://github.com/yuanliangding/taskpilot)。
+
+<img src="assets/logo.svg" alt="TaskPilot Agent任务精灵：直接使用用户提供的原图，仅做等比缩放与格式转换" width="96" />
+
+## 适用场景
+
+- 你有多台电脑或多个 AI 工具，希望任务按顺序接力，而不是每台机器各自重复劳动。
+- 你不想一直守着 Agent，希望外出时也能从 Git 远端看到任务进展。
+- 你希望任务、执行者和状态都留在项目里，随时暂停、恢复或交接。
+
+## 开发故事
+
+我家里和公司各有一台电脑，日常会在文档、设计、编码等不同类型的任务之间切换。不同 AI 工具和模型擅长的方向不同，有些模型在晚上还有错峰优化机制。如果能让合适的工具在合适的时间处理合适的任务，就能用更低的成本把事情推得更快。
+
+但我不希望其中一台电脑停下来，人就只能守在那里。外出时也想随时了解每台机器的任务进展，因此需要一套远程通信方案，并且能跨越 Linux、Windows 和手机等不同系统。
+
+任务精灵就是为了解决这个问题而诞生的：把任务、执行档案和状态放进项目工作目录，以 Git 远端作为通信主干，让当前 AI Agent 按顺序接力。无论任务分布在家里的电脑还是公司的电脑，我都能通过同一套队列了解进展、暂停或恢复。
+
+## 快速开始
+
+### 1. 安装
+
+需要 Bash、`curl`、Git、Python 3.11+，以及已安装的 Qoder 或 Cursor。在目标 Git 项目根目录打开终端，按网络环境选择一条：
+
+```bash
+# Gitee（国内推荐）
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
+
+# GitHub 公共仓库
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
+```
+
+安装完成后，Qoder 执行 `/plugins reload` 或重启 CLI；Cursor 执行 `Developer: Reload Window` 或重启应用。升级、卸载和源码安装方式见[使用详解](GUIDE.md#安装升级与卸载)。
+
+Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加 `--scope user` 会安装到全局作用域，使所有项目都能看到 TaskPilot；通常不需要这样做。安装插件本身不会初始化项目，也不会把任务队列写入其他项目。
+
+### 2. 启动队列
+
+在 Qoder 或 Cursor 对话中执行：
+
+```text
+/taskpilot start
+```
+
+如果项目尚未初始化，任务精灵会自动创建配置、任务、状态、路由文件和问候 Demo，提交并推送到 `origin`，然后继续启动。已有未推送提交或 `post-commit` Hook 时会拒绝自动初始化，避免顺带发布或触发项目逻辑。
+
+### 3. 停止与恢复
+
+| 对话命令 | 作用 |
+| --- | --- |
+| `/taskpilot start` | 启动或继续队列；未初始化时自动初始化，停止状态下会先恢复 |
+| `/taskpilot status` | 只读查看分支、工作区、停止信号和任务计数 |
+| `/taskpilot stop` | 发布停止信号，不再开始新任务；空闲时同时停用会话 |
+| `/taskpilot resume` | 恢复已初始化且处于停止状态的队列 |
+
+`stop` 不会强制中断当前任务：当前任务仍可完成或失败，然后循环退出。IDE 会话关闭也会停止循环，状态不会丢失。停止后使用 `/taskpilot start` 或 `/taskpilot resume` 即可继续。
+
+### 4. 写入任务
+
+编辑 `taskpilot/tasks.md`，在 Markdown 表格中每行填写一个不可变任务：
+
+```text
+| 任务ID | 任务描述 |
+| --- | --- |
+| TASK-0001 | 为登录接口补充单元测试 |
+| TASK-0002 | 修复移动端导航栏遮挡问题 |
+| TASK-0003 | 更新安装文档 |
+```
+
+只能向表格末尾追加新 ID，不要修改、删除或重新编号已有任务。保存后提交并推送，正在运行的队列会在下次同步时读取到新任务。
+
+复杂任务可以把完整描述写入单独文件，表格中只保留 `@相对路径.md` 引用。例如 `| TASK-0004 | @tasks/TASK-0004.md |`，然后在 `taskpilot/tasks/TASK-0004.md` 中编写内容。更多格式、路由和异常处理细节见[使用详解](GUIDE.md)。
+
+## 数据保存在哪里
+
+- `taskpilot/config.toml`：项目配置；默认或自定义任务目录都统一使用此路径。
+- `taskpilot/tasks.md`：你维护的不可变任务清单。
+- `taskpilot/tasks/`：复杂任务的独立说明文件；初始化时包含一个问候 Demo。
+- `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。
+- `taskpilot/agents.toml`：工具、模型、能力与错峰时间窗口。
+- `taskpilot/routing.toml`：每个任务的硬约束。
+- `taskpilot/README.md` 与 `taskpilot/AGENTS.md`：工作目录用途、提交要求和 AI 工具边界。
+
+`taskpilot/` 是 TaskPilot 专用目录，不是业务文档、系统设计或代码目录。请将整个目录随项目提交并推送，不要加入 `.gitignore`，这样不同电脑和 Agent 才能通过同一远端队列协作。其他 AI 工具开始工作前应先读取其中的 `AGENTS.md`、`tasks.md` 和 `status.md`。
+
+会话锁、临时索引和 Hook 散列位于 `.git/taskpilot/`，只存在本地，不应提交。卸载会保留整个项目工作目录，并清理可确认由 TaskPilot 管理且未活动的本地运行态；活动会话或被手改的 Hook 会保留并提示。
+
+## 了解更多
+
+- [使用详解](GUIDE.md)：工作原理、完整命令、任务格式、路由、失败恢复与常见问题。

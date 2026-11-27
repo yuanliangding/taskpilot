@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" role="img" aria-labelledby="title desc">
+  <title id="title">TaskPilot 两阶段领取握手</title>
+  <desc id="desc">Agent 先登记已就绪并推送，再同步确认唯一登记，然后认领进行中并推送；两次推送都成功后才开始实施。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+    </marker>
+    <marker id="return" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="820" rx="28" fill="#f8fafc"/>
+  <text x="60" y="66" fill="#0f172a" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="34" font-weight="700">两阶段握手：推送成功，才允许动手</text>
+  <text x="60" y="104" fill="#475569" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="19">登记与认领是两个独立提交，避免多个工具同时开始同一个任务。</text>
+
+  <g font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif">
+    <rect x="60" y="145" width="250" height="610" rx="18" fill="#e0f2fe"/>
+    <rect x="330" y="145" width="330" height="610" rx="18" fill="#ccfbf1"/>
+    <rect x="680" y="145" width="460" height="610" rx="18" fill="#e2e8f0"/>
+    <text x="185" y="188" text-anchor="middle" fill="#075985" font-size="22" font-weight="700">当前 IDE Agent</text>
+    <text x="495" y="188" text-anchor="middle" fill="#115e59" font-size="22" font-weight="700">TaskPilot 核心</text>
+    <text x="910" y="188" text-anchor="middle" fill="#334155" font-size="22" font-weight="700">Git 远端</text>
+    <line x1="60" y1="210" x2="1140" y2="210" stroke="#94a3b8" stroke-width="2"/>
+
+    <circle cx="105" cy="250" r="17" fill="#0284c7"/>
+    <text x="105" y="256" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">1</text>
+    <text x="140" y="256" fill="#0f172a" font-size="18">start / claim</text>
+    <path d="M310 250h175" fill="none" stroke="#0f766e" stroke-width="3" marker-end="url(#arrow)"/>
+
+    <circle cx="105" cy="305" r="17" fill="#0284c7"/>
+    <text x="105" y="311" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">2</text>
+    <text x="140" y="311" fill="#0f172a" font-size="18">按路由选择首个合格任务</text>
+    <path d="M495 305h385" fill="none" stroke="#0f766e" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="720" y="292" fill="#115e59" font-size="16">读取任务、状态、档案与时间窗口</text>
+
+    <circle cx="105" cy="375" r="17" fill="#0284c7"/>
+    <text x="105" y="381" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">3</text>
+    <text x="140" y="381" fill="#0f172a" font-size="18">阶段一：登记已就绪</text>
+    <path d="M495 375h385" fill="none" stroke="#0f766e" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="720" y="345" width="360" height="58" rx="12" fill="#ffffff" stroke="#5eead4" stroke-width="2"/>
+    <text x="740" y="380" fill="#115e59" font-size="17" font-weight="700">commit + push 必须成功</text>
+
+    <circle cx="105" cy="455" r="17" fill="#0284c7"/>
+    <text x="105" y="461" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">4</text>
+    <text x="140" y="461" fill="#0f172a" font-size="18">重新同步并确认唯一登记</text>
+    <path d="M910 455h-385" fill="none" stroke="#64748b" stroke-width="3" marker-end="url(#return)"/>
+    <path d="M660 475h175" fill="none" stroke="#64748b" stroke-width="3" marker-end="url(#return)"/>
+    <text x="720" y="500" fill="#475569" font-size="16">竞争时按工具编号确定性消歧</text>
+
+    <circle cx="105" cy="550" r="17" fill="#0284c7"/>
+    <text x="105" y="556" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">5</text>
+    <text x="140" y="556" fill="#0f172a" font-size="18">阶段二：认领进行中</text>
+    <path d="M495 550h385" fill="none" stroke="#0f766e" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="720" y="520" width="360" height="58" rx="12" fill="#ffffff" stroke="#5eead4" stroke-width="2"/>
+    <text x="740" y="555" fill="#115e59" font-size="17" font-weight="700">第二次 commit + push 必须成功</text>
+
+    <circle cx="105" cy="630" r="17" fill="#0284c7"/>
+    <text x="105" y="636" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">6</text>
+    <text x="140" y="636" fill="#0f172a" font-size="18">返回 claimed，开始实施</text>
+    <path d="M495 630h175" fill="none" stroke="#64748b" stroke-width="3" marker-end="url(#return)"/>
+
+    <rect x="90" y="680" width="1020" height="52" rx="14" fill="#fee2e2"/>
+    <text x="115" y="713" fill="#991b1b" font-size="17" font-weight="700">任何一次登记或认领推送失败：立即退出，不修改业务文件。</text>
+  </g>
+</svg>
