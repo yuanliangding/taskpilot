@@ -20,7 +20,7 @@ TaskPilot one-click installer
 
 Usage:
   curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
-  curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
 
 Options:
   --host auto|qoder|cursor  Host to install into (default: auto)

@@ -50,7 +50,7 @@ Open a terminal at the root of the target Git project and choose the command tha
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
 
 # GitHub public repository
-curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
 ```
 
 The script detects the host automatically:

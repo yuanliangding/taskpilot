@@ -33,7 +33,7 @@ TaskPilot 把任务清单接入当前 Qoder / Cursor 对话：你按顺序写任
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
 
 # GitHub 公共仓库
-curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
 ```
 
 安装完成后，Qoder 执行 `/plugins reload` 或重启 CLI；Cursor 执行 `Developer: Reload Window` 或重启应用。升级、卸载和源码安装方式见[使用详解](GUIDE.md#安装升级与卸载)。

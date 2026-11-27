@@ -33,7 +33,7 @@ You need Bash, `curl`, Git, Python 3.11+, and an installed Qoder or Cursor. Open
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
 
 # GitHub public repository
-curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | TASKPILOT_REPO_URL=https://github.com/yuanliangding/taskpilot.git bash
 ```
 
 After installation, run `/plugins reload` or restart the Qoder CLI. In Cursor, run `Developer: Reload Window` or restart the application. See the [guide](GUIDE.en.md#installation-upgrade-and-uninstall) for upgrade, uninstall, and source installation options.
