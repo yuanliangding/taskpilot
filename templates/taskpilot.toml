@@ -2,8 +2,8 @@
 version = 1
 
 [paths]
-tasks = "docs/tasks/tasks.md"
-status = "docs/tasks/status.md"
+tasks = "taskpilot/tasks.md"
+status = "taskpilot/status.md"
 
 [git]
 remote = "origin"

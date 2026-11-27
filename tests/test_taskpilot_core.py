@@ -9,6 +9,8 @@ import argparse
 import importlib.util
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +90,9 @@ class TestFormats:
         tasks.write_text("# comment\nTASK-0001 | 做一件事\n", encoding="utf-8")
         parsed = core.parse_tasks(tasks)
         assert parsed[0].digest == core.hashlib.sha256("做一件事".encode()).hexdigest()
-        rows = [core.Status("TASK-0001", "已完成", core.now(), core.now(), "abc1234", "agent@host:id", "通过")]
+        digest = parsed[0].digest
+        rows = [core.Status("TASK-0001", digest, "agent@host:id", "已完成", core.now(),
+                            core.now(), "abc1234", "通过")]
         output = tmp_path / "status.md"
         output.write_text(core.render_status(rows), encoding="utf-8")
         assert core.parse_status(output) == rows
@@ -100,6 +104,35 @@ class TestFormats:
         path.write_text(text, encoding="utf-8")
         with pytest.raises(core.TaskPilotError, match="格式"):
             core.parse_tasks(path)
+
+    def test_status_supports_candidates_and_legacy_rows(self, tmp_path: Path) -> None:
+        status = tmp_path / "status.md"
+        digest = "a" * 64
+        status.write_text(
+            "TASK-0001 | 待执行 | - | - | - | - | -\n"
+            f"TASK-0002 | {digest} | agent@host:a | 已就绪 | - | - | - | -\n"
+            f"TASK-0002 | {digest} | agent@host:b | 已就绪 | - | - | - | -\n",
+            encoding="utf-8",
+        )
+        rows = core.parse_status(status)
+        assert [row.state for row in rows] == ["待执行", "已就绪", "已就绪"]
+        assert core.parse_status(tmp_path / "missing.md") == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            f"TASK-0001 | {'a' * 64} | agent@host:a | 已就绪 | - | - | - | -\n" * 2,
+            f"TASK-0001 | {'a' * 64} | agent@host:a | 进行中 | - | - | - | -\n"
+            f"TASK-0001 | {'a' * 64} | agent@host:b | 进行中 | - | - | - | -\n",
+            "TASK-0001 | bad | agent@host:a | 已就绪 | - | - | - | -\n",
+            "TASK-0001 | - | agent@host:a | 已就绪 | - | - | - | -\n",
+        ],
+    )
+    def test_invalid_candidate_status(self, tmp_path: Path, text: str) -> None:
+        path = tmp_path / "status.md"
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(core.TaskPilotError):
+            core.parse_status(path)
 
     def test_duplicate_ids_and_invalid_state(self, tmp_path: Path) -> None:
         tasks = tmp_path / "tasks.md"
@@ -115,7 +148,7 @@ class TestFormats:
         git(tmp_path, "init")
         template = (ROOT / "templates" / "taskpilot.toml").read_text(encoding="utf-8")
         (tmp_path / core.CONFIG_NAME).write_text(
-            template.replace('"docs/tasks/tasks.md"', '"../outside.md"'), encoding="utf-8"
+            template.replace('"taskpilot/tasks.md"', '"../outside.md"'), encoding="utf-8"
         )
         with pytest.raises(core.TaskPilotError, match="仓库内"):
             core.Config.load(tmp_path)
@@ -132,6 +165,20 @@ class TestFormats:
         with pytest.raises(core.TaskPilotError, match="拒绝覆盖"):
             core.init_project(args(tmp_path, "init"))
 
+    def test_default_paths_are_trackable_and_ignored_paths_are_rejected(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS))
+        assert (tmp_path / "taskpilot/tasks.md").is_file()
+        assert (tmp_path / "taskpilot/status.md").is_file()
+        ignored = tmp_path / "ignored"
+        ignored.mkdir()
+        git(tmp_path, "config", "core.excludesFile", str(tmp_path / ".gitignore"))
+        (tmp_path / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+        with pytest.raises(core.TaskPilotError, match="忽略"):
+            core.init_project(args(
+                tmp_path, "init", tasks="ignored/tasks.md", status="ignored/status.md"
+            ))
+
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
@@ -144,7 +191,7 @@ class TestLifecycle:
         before_claim = int(git(repo, "rev-list", "--count", "HEAD"))
         claimed = core.claim(args(repo, "claim"))
         assert claimed["task"] == "TASK-0001"
-        assert int(git(repo, "rev-list", "--count", "HEAD")) == before_claim + 1
+        assert int(git(repo, "rev-list", "--count", "HEAD")) == before_claim + 2
         (repo / "result.txt").write_text("done\n", encoding="utf-8")
         business = commit(repo, "feat: complete first task", "Taskpilot-Task: TASK-0001")
         # The managed hook has already pushed and pulled the business commit.
@@ -193,7 +240,7 @@ class TestLifecycle:
         git(repo, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
         with pytest.raises(core.TaskPilotError, match="Git 操作失败"):
             core.complete(args(repo, "complete", task="TASK-0001", note="不应完成"))
-        assert status_rows(repo)[0].state == "执行中"
+        assert status_rows(repo)[0].state == "进行中"
 
     def test_remote_task_edit_blocks_completion(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
@@ -230,7 +277,7 @@ class TestLifecycle:
         (repo / ".git" / marker).write_text(git(repo, "rev-parse", "HEAD") + "\n", encoding="utf-8")
         with pytest.raises(core.TaskPilotError, match="尚未结束"):
             core.fail(args(repo, "fail", task="TASK-0001", reason="拒绝失败"))
-        assert status_rows(repo)[0].state == "执行中"
+        assert status_rows(repo)[0].state == "进行中"
 
     @pytest.mark.parametrize("marker", ["rebase-merge", "rebase-apply"])
     def test_fail_rejects_active_rebase_directory(self, remote: Path, tmp_path: Path, marker: str) -> None:
@@ -240,7 +287,7 @@ class TestLifecycle:
         (repo / ".git" / marker).mkdir()
         with pytest.raises(core.TaskPilotError, match="尚未结束"):
             core.fail(args(repo, "fail", task="TASK-0001", reason="拒绝失败"))
-        assert status_rows(repo)[0].state == "执行中"
+        assert status_rows(repo)[0].state == "进行中"
 
     def test_activate_failure_cleans_created_lock_and_hook(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
         repo = clone(remote, "worker", tmp_path)
@@ -335,7 +382,7 @@ class TestLifecycle:
         git(repo, "checkout", "--detach")
         with pytest.raises(core.TaskPilotError, match="detached"):
             core.fail(args(repo, "fail", task="TASK-0001", reason="拒绝失败"))
-        assert status_rows(repo)[0].state == "执行中"
+        assert status_rows(repo)[0].state == "进行中"
 
     def test_inactive_hook_is_noop(self, remote: Path, tmp_path: Path, monkeypatch, capsys) -> None:
         repo = clone(remote, "worker", tmp_path)
@@ -372,7 +419,7 @@ class TestLifecycle:
         assert outcomes.count("TASK-0002") == 1
         assert len(set(outcomes)) == 2
         rows = status_rows(first)
-        assert sum(row.state == "执行中" and row.task_id == "TASK-0001" for row in rows) == 1
+        assert sum(row.state == "进行中" and row.task_id == "TASK-0001" for row in rows) == 1
 
     def test_non_fast_forward_push_rebases_and_retries(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
@@ -413,6 +460,176 @@ class TestLifecycle:
         git(writer, "push")
         core.Git(repo).sync(core.Config.load(repo))
         assert core.parse_tasks(repo / "docs/tasks/tasks.md")[-1].task_id == "TASK-0003"
+
+    def test_claim_publishes_registration_before_running(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        before = int(git(repo, "rev-list", "--count", "HEAD"))
+        core.claim(args(repo, "claim"))
+        messages = git(repo, "log", "--format=%s", f"HEAD~{2}..HEAD").splitlines()
+        assert messages == ["chore(tasks): 认领 TASK-0001", "chore(tasks): 登记 TASK-0001"]
+        assert int(git(repo, "rev-list", "--count", "HEAD")) == before + 2
+        remote_text = git(remote, "show", "main:docs/tasks/status.md")
+        row = next(line for line in remote_text.splitlines() if line.startswith("TASK-0001"))
+        assert " | 进行中 | " in row
+        assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+
+    @pytest.mark.parametrize("failed_push", [1, 2])
+    def test_claim_push_failure_never_returns_claimed(
+        self, remote: Path, tmp_path: Path, monkeypatch, failed_push: int
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        original = core.Git.run
+        pushes = 0
+
+        def fail_once(git_instance: Any, *command: str, **kwargs: object) -> str:
+            nonlocal pushes
+            if command and command[0] == "push":
+                pushes += 1
+                if pushes == failed_push:
+                    raise core.TaskPilotError("git.push", "模拟推送失败", 3)
+            return original(git_instance, *command, **kwargs)
+
+        monkeypatch.setattr(core.Git, "run", fail_once)
+        with pytest.raises(core.TaskPilotError, match="模拟推送失败"):
+            core.claim(args(repo, "claim"))
+        assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+        assert core.Git(repo).clean()
+        rows = status_rows(repo)
+        assert not any(row.task_id == "TASK-0001" and row.state == "进行中" for row in rows)
+        if failed_push == 1:
+            assert not any(row.task_id == "TASK-0001" for row in rows)
+        else:
+            assert any(row.task_id == "TASK-0001" and row.state == "已就绪" for row in rows)
+            assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+
+    def test_complete_push_failure_preserves_running_state(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        core.claim(args(repo, "claim"))
+        (repo / "result.txt").write_text("done\n", encoding="utf-8")
+        commit(repo, "feat: implement", "Taskpilot-Task: TASK-0001")
+        original = core.Git.run
+        failed = False
+
+        def fail_once(git_instance: Any, *command: str, **kwargs: object) -> str:
+            nonlocal failed
+            if command and command[0] == "push" and not failed:
+                failed = True
+                raise core.TaskPilotError("git.push", "模拟完成推送失败", 3)
+            return original(git_instance, *command, **kwargs)
+
+        monkeypatch.setattr(core.Git, "run", fail_once)
+        with pytest.raises(core.TaskPilotError, match="模拟完成推送失败"):
+            core.complete(args(repo, "complete", task="TASK-0001", note="通过"))
+        assert status_rows(repo)[0].state == "进行中"
+        assert " | 已完成 | " not in git(remote, "show", "main:docs/tasks/status.md")
+        assert core.complete(args(repo, "complete", task="TASK-0001", note="通过"))["result"] == "completed"
+
+    def test_simultaneous_registration_has_one_winner(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
+        first = clone(remote, "first", tmp_path)
+        second = clone(remote, "second", tmp_path)
+        activate(first)
+        activate(second)
+        barrier = threading.Barrier(2)
+        original = core.Git.publish_status
+        local = threading.local()
+
+        def synchronized(git_instance: Any, *args: object, **kwargs: object) -> str | None:
+            if not getattr(local, "synchronized", False):
+                local.synchronized = True
+                barrier.wait(timeout=10)
+            return original(git_instance, *args, **kwargs)
+
+        monkeypatch.setattr(core.Git, "publish_status", synchronized)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(core.claim, args(repo, "claim")) for repo in (first, second)]
+            outcomes = [future.result(timeout=30) for future in futures]
+        assert sum(item["result"] == "claimed" for item in outcomes) == 1
+        assert sum(item["result"] == "idle" for item in outcomes) == 1
+        for repo, outcome in zip((first, second), outcomes, strict=True):
+            if outcome["result"] == "claimed":
+                assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+            else:
+                core.Git(repo).sync(core.Config.load(repo))
+                assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+        rows = status_rows(first)
+        assert sum(row.task_id == "TASK-0001" and row.state == "进行中" for row in rows) == 1
+        assert sum(row.task_id == "TASK-0001" and row.state == "已就绪" for row in rows) == 0
+
+    def test_duplicate_registration_uses_deterministic_winner(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        first = clone(remote, "first", tmp_path)
+        second = clone(remote, "second", tmp_path)
+        writer = clone(remote, "writer", tmp_path)
+        activate(first)
+        activate(second)
+        executors = [core.load_session(core.state_dir(repo, core.Git(repo)))["executor"]
+                     for repo in (first, second)]
+        winner = min(zip(executors, (first, second), strict=True))
+        loser = max(zip(executors, (first, second), strict=True))
+        digest = core.parse_tasks(writer / "docs/tasks/tasks.md")[0].digest
+        rows = [core.Status("TASK-0001", digest, executor, "已就绪") for executor in executors]
+        (writer / "docs/tasks/status.md").write_text(core.render_status(rows), encoding="utf-8")
+        commit(writer, "test: duplicate registrations")
+        git(writer, "push")
+        barrier = threading.Barrier(2)
+        original = core.Git.publish_status
+        local = threading.local()
+
+        def synchronized(git_instance: Any, *args: object, **kwargs: object) -> str | None:
+            if not getattr(local, "synchronized", False):
+                local.synchronized = True
+                barrier.wait(timeout=10)
+            return original(git_instance, *args, **kwargs)
+
+        monkeypatch.setattr(core.Git, "publish_status", synchronized)
+
+        def compete(repo: Path) -> tuple[Any, str] | None:
+            config = core.Config.load(repo)
+            task = core.parse_tasks(config.tasks)[0]
+            executor = core.load_session(core.state_dir(repo, core.Git(repo)))["executor"]
+            return core._claim_task(config, core.Git(repo), task, executor)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(compete, repo) for repo in (winner[1], loser[1])]
+            results = [future.result(timeout=30) for future in futures]
+        assert sum(result is not None for result in results) == 1
+        rows = status_rows(winner[1])
+        claimed = [row for row in rows if row.task_id == "TASK-0001"]
+        assert len(claimed) == 1 and claimed[0].state == "进行中"
+        assert claimed[0].executor == winner[0]
+
+    def test_legacy_status_migrates_on_claim(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        (repo / "docs/tasks/status.md").write_text(
+            core.LEGACY_STATUS_HEADER + "\nTASK-0001 | 待执行 | - | - | - | - | -\n",
+            encoding="utf-8",
+        )
+        commit(repo, "test: legacy status")
+        git(repo, "push")
+        activate(repo)
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+        row = status_rows(repo)[0]
+        assert row.state == "进行中" and row.digest != "-"
+
+    def test_remote_task_edit_blocks_resumed_claim(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        writer = clone(remote, "writer", tmp_path)
+        activate(repo)
+        core.claim(args(repo, "claim"))
+        (writer / "docs/tasks/tasks.md").write_text(
+            "# tasks\nTASK-0001 | 被远程改写\nTASK-0002 | 第二个任务\n", encoding="utf-8"
+        )
+        commit(writer, "test: edit task")
+        git(writer, "pull", "--rebase")
+        git(writer, "push")
+        with pytest.raises(core.TaskPilotError, match="任务描述"):
+            core.claim(args(repo, "claim"))
 
     def test_core_has_no_host_or_project_dependencies(self) -> None:
         text = CORE.read_text(encoding="utf-8")

@@ -21,15 +21,22 @@ import tempfile
 import time
 import tomllib
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 CONFIG_NAME = ".taskpilot.toml"
-STATES = ("待执行", "执行中", "已完成", "失败")
+DEFAULT_TASKS = "taskpilot/tasks.md"
+DEFAULT_STATUS = "taskpilot/status.md"
+STATES = ("已就绪", "进行中", "已完成", "失败")
+LEGACY_STATES = {"待执行": "待执行", "执行中": "进行中"}
 TASK_ID = re.compile(r"TASK-[0-9]{4,}\Z")
-STATUS_HEADER = "任务ID | 状态 | 开始时间 | 结束时间 | 关联提交 | 执行者 | 备注"
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+STATUS_HEADER = "任务ID | 任务散列码 | 工具编号 | 状态 | 开始时间 | 结束时间 | 关联提交 | 备注"
+LEGACY_STATUS_HEADER = "任务ID | 状态 | 开始时间 | 结束时间 | 关联提交 | 执行者 | 备注"
+MAX_STATE_ATTEMPTS = 8
 TASK_TRAILER = "Taskpilot-Task:"
 STOP = "Taskpilot: stop"
 RESUME = "Taskpilot: resume"
@@ -100,11 +107,12 @@ class Task:
 @dataclass(frozen=True)
 class Status:
     task_id: str
+    digest: str
+    executor: str
     state: str
     started: str = "-"
     ended: str = "-"
     commit: str = "-"
-    executor: str = "-"
     note: str = "-"
 
 
@@ -133,6 +141,10 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(sep=" ", timespec="seconds")
 
 
+def task_digest(description: str) -> str:
+    return hashlib.sha256(description.strip().encode()).hexdigest()
+
+
 def parse_tasks(path: Path) -> list[Task]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -150,7 +162,7 @@ def parse_tasks(path: Path) -> list[Task]:
         if parts[0] in seen:
             raise TaskPilotError("tasks.duplicate", f"任务 ID 重复：{parts[0]}")
         seen.add(parts[0])
-        result.append(Task(parts[0], parts[1], hashlib.sha256(parts[1].encode()).hexdigest()))
+        result.append(Task(parts[0], parts[1], task_digest(parts[1])))
     return result
 
 
@@ -162,35 +174,55 @@ def parse_status(path: Path) -> list[Status]:
     except OSError as exc:
         raise TaskPilotError("status.read", f"状态文件无法读取：{exc}", 3) from exc
     result: list[Status] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    running: set[str] = set()
     for number, raw in enumerate(lines, 1):
         line = raw.strip()
-        if not line or line.startswith("#") or line == STATUS_HEADER:
+        if not line or line.startswith("#") or line in (STATUS_HEADER, LEGACY_STATUS_HEADER):
             continue
         parts = [part.strip() for part in line.split("|")]
-        if len(parts) != 7 or not TASK_ID.fullmatch(parts[0]) or parts[1] not in STATES:
+        if len(parts) == 7:
+            task_id, state, started, ended, commit, executor, note = parts
+            digest = "-"
+            state = LEGACY_STATES.get(state, state)
+        elif len(parts) == 8:
+            task_id, digest, executor, state, started, ended, commit, note = parts
+        else:
+            raise TaskPilotError("status.format", f"状态文件第 {number} 行格式无效")
+        if not TASK_ID.fullmatch(task_id) or state not in (*STATES, "待执行"):
             raise TaskPilotError("status.format", f"状态文件第 {number} 行格式或状态无效")
-        if parts[0] in seen:
-            raise TaskPilotError("status.duplicate", f"状态 ID 重复：{parts[0]}")
-        for index, label in ((2, "开始时间"), (3, "结束时间"), (4, "关联提交")):
+        if digest != "-" and not DIGEST.fullmatch(digest):
+            raise TaskPilotError("status.field", f"第 {number} 行任务散列码无效")
+        if not executor or any(char in executor for char in "|\r\n"):
+            raise TaskPilotError("status.field", f"第 {number} 行工具编号无效")
+        if state != "待执行" and digest == "-" and len(parts) == 8:
+            raise TaskPilotError("status.field", f"第 {number} 行缺少任务散列码")
+        key = (task_id, executor)
+        if key in seen:
+            raise TaskPilotError("status.duplicate", f"任务与工具编号重复：{task_id} / {executor}")
+        if state == "进行中":
+            if task_id in running:
+                raise TaskPilotError("status.conflict", f"任务存在多个进行中记录：{task_id}")
+            running.add(task_id)
+        for index, label in ((4, "开始时间"), (5, "结束时间"), (6, "关联提交")):
             if parts[index] != "-":
                 try:
-                    if index < 4:
+                    if index < 6:
                         datetime.fromisoformat(parts[index])
                     elif not re.fullmatch(r"[0-9a-f]{7,64}", parts[index]):
                         raise ValueError
                 except ValueError as exc:
                     raise TaskPilotError("status.field", f"第 {number} 行{label}无效") from exc
-        seen.add(parts[0])
-        result.append(Status(*parts))
+        seen.add(key)
+        result.append(Status(task_id, digest, executor, state, started, ended, commit, note))
     return result
 
 
 def render_status(rows: list[Status]) -> str:
     body = [STATUS_HEADER]
     body.extend(
-        " | ".join((row.task_id, row.state, row.started, row.ended, row.commit,
-                    row.executor, row.note.replace("|", "｜").replace("\n", " ")))
+        " | ".join((row.task_id, row.digest, row.executor, row.state, row.started,
+                    row.ended, row.commit, row.note.replace("|", "｜").replace("\n", " ")))
         for row in rows
     )
     return "\n".join(body) + "\n"
@@ -220,11 +252,12 @@ class Git:
         self.root = root
 
     def run(
-        self, *args: str, check: bool = True, env: dict[str, str] | None = None, strip: bool = True
+        self, *args: str, check: bool = True, env: dict[str, str] | None = None,
+        strip: bool = True, input_text: str | None = None
     ) -> str:
         process = subprocess.run(
             ["git", "-C", str(self.root), *args],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            input=input_text, capture_output=True, text=True, encoding="utf-8", errors="replace",
             env={**os.environ, **(env or {})}, check=False,
         )
         if check and process.returncode:
@@ -239,6 +272,16 @@ class Git:
     def require_clean(self) -> None:
         if not self.clean():
             raise TaskPilotError("worktree.dirty", "工作区不干净；请先处理现有改动", 3)
+
+    def ignored(self, path: Path) -> bool:
+        relative = path.relative_to(self.root).as_posix()
+        return bool(self.run("check-ignore", "--", relative, check=False))
+
+    def require_trackable(self, *paths: Path) -> None:
+        for path in paths:
+            if self.ignored(path):
+                relative = path.relative_to(self.root).as_posix()
+                raise TaskPilotError("paths.ignored", f"任务路径被 Git 忽略：{relative}", 3)
 
     def require_ready(self, *, allow_dirty: bool = False) -> None:
         if not allow_dirty:
@@ -294,19 +337,47 @@ class Git:
     def branch(self) -> str:
         return self.run("symbolic-ref", "--short", "HEAD")
 
-    def commit_status(self, config: Config, message: str, allow_dirty: bool = False) -> str:
-        relative = str(config.status.relative_to(config.root)).replace(os.sep, "/")
+    def publish_status(
+        self, config: Config, text: str, message: str, base: str, *, allow_dirty: bool = False
+    ) -> str | None:
+        """Publish one status commit with compare-and-swap semantics.
+
+        None means the remote advanced. The local branch and worktree stay at base so
+        the caller can reread remote state instead of replaying a stale transition.
+        """
+        if not allow_dirty:
+            self.require_clean()
+        relative = config.status.relative_to(self.root).as_posix()
+        blob = self.run("hash-object", "-w", "--stdin", input_text=text)
+        directory = state_dir(self.root, self)
+        directory.mkdir(parents=True, exist_ok=True)
+        fd, index_name = tempfile.mkstemp(prefix="state-index-", dir=directory)
+        os.close(fd)
+        os.unlink(index_name)
+        index_env = {"GIT_INDEX_FILE": index_name}
+        try:
+            self.run("read-tree", base, env=index_env)
+            self.run("update-index", "--add", "--cacheinfo", "100644", blob, relative, env=index_env)
+            tree = self.run("write-tree", env=index_env)
+            commit = self.run("commit-tree", tree, "-p", base, "-m", message)
+        finally:
+            Path(index_name).unlink(missing_ok=True)
+        branch = self.branch()
+        try:
+            self.run("push", config.remote, f"{commit}:refs/heads/{branch}")
+        except TaskPilotError:
+            self.run("fetch", config.remote)
+            remote = self.run("rev-parse", f"{config.remote}/{branch}", check=False)
+            if remote == commit:
+                pass
+            elif remote != base:
+                return None
+            else:
+                raise
+        self.run("update-ref", "-m", message, f"refs/heads/{branch}", commit, base)
+        atomic_write(config.status, text)
         self.run("add", "--", relative)
-        staged = self.run("diff", "--cached", "--name-only").splitlines()
-        allowed = staged if allow_dirty else [relative]
-        if relative not in allowed:
-            raise TaskPilotError("status.staging", "状态文件未正确暂存", 3)
-        output = self.run(
-            "commit", "--only", "-m", message, "--", relative,
-            env={"TASKPILOT_INTERNAL": "1"},
-        )
-        match = re.search(r"\b[0-9a-f]{7,40}\b", output)
-        return match.group(0) if match else self.run("rev-parse", "--short", "HEAD")
+        return commit
 
     def stop_signal(self, ref: str = "HEAD") -> str:
         history = self.run("log", "--first-parent", "--format=%B", ref, check=False, strip=False)
@@ -419,20 +490,34 @@ def remove_hook(root: Path, git: Git, directory: Path) -> None:
 
 
 def _rows_for(tasks: list[Task], statuses: list[Status]) -> list[Status]:
-    existing = {row.task_id: row for row in statuses}
-    unknown = set(existing) - {task.task_id for task in tasks}
+    task_ids = {task.task_id for task in tasks}
+    unknown = {row.task_id for row in statuses} - task_ids
     if unknown:
         raise TaskPilotError("status.unknown", f"状态文件含未知任务：{sorted(unknown)[0]}")
-    return [existing.get(task.task_id, Status(task.task_id, "待执行")) for task in tasks]
+    return statuses
 
 
-def write_rows(config: Config, rows: list[Status]) -> None:
-    atomic_write(config.status, render_status(rows))
+def _task_rows(rows: list[Status], task_id: str) -> list[Status]:
+    return [row for row in rows if row.task_id == task_id]
+
+
+def _validate_task_hash(task: Task, rows: list[Status]) -> None:
+    if any(row.digest not in ("-", task.digest) for row in rows):
+        raise TaskPilotError("task.changed", f"任务描述已被修改：{task.task_id}")
+
+
+def _pending_task(tasks: list[Task], rows: list[Status]) -> Task | None:
+    for task in tasks:
+        states = {row.state for row in _task_rows(rows, task.task_id)}
+        if not states.intersection({"进行中", "已完成", "失败"}):
+            return task
+    return None
 
 
 def init_project(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     targets = [root / CONFIG_NAME, _inside(root, args.tasks, "tasks"), _inside(root, args.status, "status")]
+    Git(root).require_trackable(*targets)
     if targets[1] == targets[2]:
         raise TaskPilotError("init.paths", "任务文件与状态文件不能相同")
     for path in targets:
@@ -440,8 +525,8 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
             raise TaskPilotError("init.exists", f"拒绝覆盖已有文件：{path.relative_to(root)}")
     template = Path(__file__).resolve().parents[1] / "templates"
     config_text = (template / "taskpilot.toml").read_text(encoding="utf-8")
-    config_text = config_text.replace('"docs/tasks/tasks.md"', json.dumps(args.tasks, ensure_ascii=False))
-    config_text = config_text.replace('"docs/tasks/status.md"', json.dumps(args.status, ensure_ascii=False))
+    config_text = config_text.replace(json.dumps(DEFAULT_TASKS), json.dumps(args.tasks, ensure_ascii=False))
+    config_text = config_text.replace(json.dumps(DEFAULT_STATUS), json.dumps(args.status, ensure_ascii=False))
     atomic_write(targets[0], config_text)
     atomic_write(targets[1], (template / "tasks.md").read_text(encoding="utf-8"))
     atomic_write(targets[2], (template / "status.md").read_text(encoding="utf-8"))
@@ -454,8 +539,9 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
-    counts = {state: sum(row.state == state for row in rows) for state in STATES}
-    current = next((row.task_id for row in rows if row.state == "执行中"), "-")
+    counts = {state: sum(row.state == state for row in rows) for state in (*STATES, "待执行")}
+    counts["待执行"] += sum(not _task_rows(rows, task.task_id) for task in tasks)
+    current = next((row.task_id for row in rows if row.state == "进行中"), "-")
     branch = git.run("symbolic-ref", "--short", "HEAD", check=False) or "detached"
     return {
         "result": "status",
@@ -478,6 +564,7 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
     config = Config.load(root)
     git = Git(root)
     git.require_ready()
+    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
     git.sync(config)
     directory = state_dir(root, git)
     directory.mkdir(parents=True, exist_ok=True)
@@ -522,8 +609,24 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     require_session(directory)
     rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
-    if any(row.state == "执行中" for row in rows):
+    if any(row.state == "进行中" for row in rows):
         raise TaskPilotError("task.in_progress", "仍有执行中任务，不能停用")
+    git.require_ready()
+    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    git.sync(config)
+    session = require_session(directory)
+    ready = [row for row in rows if row.state == "已就绪" and row.executor == session["executor"]]
+    for row in ready:
+        commit = _cas_status(
+            config, git, f"chore(tasks): 撤回 {row.task_id} 登记",
+            lambda current, registered=row: [
+                item for item in current
+                if not (item.task_id == registered.task_id
+                        and item.executor == registered.executor and item.state == "已就绪")
+            ],
+        )
+        if commit is None:
+            raise TaskPilotError("task.contended", "撤回登记时远端持续更新，请重试", 4)
     git.require_clean()
     remove_hook(root, git, directory)
     session = load_session(directory)
@@ -533,16 +636,84 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     return {"result": "inactive"}
 
 
-def _find_row(rows: list[Status], task_id: str) -> Status:
-    return next((row for row in rows if row.task_id == task_id), Status(task_id, "待执行"))
+def _cas_status(
+    config: Config, git: Git, message: str, transform: Callable[[list[Status]], list[Status]],
+    *, allow_dirty: bool = False
+) -> str | None:
+    for _attempt in range(MAX_STATE_ATTEMPTS):
+        base = git.run("rev-parse", "HEAD")
+        tasks = parse_tasks(config.tasks)
+        rows = _rows_for(tasks, parse_status(config.status))
+        updated = transform(rows)
+        if updated == rows:
+            return base
+        commit = git.publish_status(
+            config, render_status(updated), message, base, allow_dirty=allow_dirty
+        )
+        if commit is not None:
+            return commit
+        if allow_dirty:
+            raise TaskPilotError(
+                "worktree.dirty", "远端已更新且工作区有未提交改动，请人工同步后再重试", 3
+            )
+        git.sync(config)
+    raise TaskPilotError("task.contended", "远端状态持续更新，请重新领取", 4)
 
 
-def _commit_and_sync(config: Config, git: Git, message: str, allow_dirty: bool = False) -> str:
-    commit = git.commit_status(config, message, allow_dirty)
-    git.push(config)
-    if not allow_dirty:
-        git.pull()
-    return commit
+def _publish_claim(
+    config: Config, git: Git, rows: list[Status], message: str
+) -> str | None:
+    base = git.run("rev-parse", "HEAD")
+    return git.publish_status(config, render_status(rows), message, base)
+
+
+def _claim_task(
+    config: Config, git: Git, task: Task, executor: str
+) -> tuple[Task, str] | None:
+    for _attempt in range(MAX_STATE_ATTEMPTS):
+        git.sync(config)
+        tasks = parse_tasks(config.tasks)
+        current_task = next((item for item in tasks if item.task_id == task.task_id), None)
+        if current_task is None:
+            raise TaskPilotError("task.unknown", f"未知任务：{task.task_id}")
+        task = current_task
+        rows = _rows_for(tasks, parse_status(config.status))
+        candidates = _task_rows(rows, task.task_id)
+        _validate_task_hash(task, candidates)
+        if any(row.state in {"进行中", "已完成", "失败"} for row in candidates):
+            return None
+        ready = [row for row in candidates if row.state == "已就绪"]
+        legacy = [row for row in candidates if row.state == "待执行"]
+        if len(ready) > 1:
+            winner = min(row.executor for row in ready)
+            if executor != winner:
+                rows = [row for row in rows if row.executor != executor or row.task_id != task.task_id]
+                message = f"chore(tasks): 撤回重复登记 {task.task_id}"
+            else:
+                rows = [row for row in rows if row.task_id != task.task_id]
+                rows.append(Status(task.task_id, task.digest, executor, "已就绪"))
+                message = f"chore(tasks): 收敛 {task.task_id} 登记"
+        elif ready:
+            if ready[0].executor != executor:
+                return None
+            rows = [
+                Status(task.task_id, task.digest, executor, "进行中", now())
+                if row.task_id == task.task_id and row.executor == executor else row
+                for row in rows
+            ]
+            message = f"chore(tasks): 认领 {task.task_id}"
+        else:
+            rows = [row for row in rows if row.task_id != task.task_id or row.state != "待执行"]
+            rows.append(Status(task.task_id, task.digest, executor, "已就绪"))
+            message = f"chore(tasks): 登记 {task.task_id}"
+        commit = _publish_claim(config, git, rows, message)
+        if commit is None:
+            continue
+        if message.startswith("chore(tasks): 认领"):
+            return task, commit
+        if legacy and not ready:
+            continue
+    raise TaskPilotError("task.contended", f"任务登记竞争持续失败：{task.task_id}", 4)
 
 
 def claim(args: argparse.Namespace) -> dict[str, Any]:
@@ -552,19 +723,21 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     session = require_session(directory)
     git.require_ready()
+    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
     git.sync(config)
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
+    executor = session["executor"]
     current = next(
-        (row for row in rows if row.state == "执行中" and row.executor == session["executor"]),
-        None,
+        (row for row in rows if row.state == "进行中" and row.executor == executor), None
     )
     if current is not None:
         record = session.get("claims", {}).get(current.task_id)
         task = next(task for task in tasks if task.task_id == current.task_id)
         if not isinstance(record, dict):
             raise TaskPilotError("session.invalid", "当前任务缺少本地认领记录，请人工检查", 3)
-        if hashlib.sha256(task.description.encode()).hexdigest() != record.get("digest"):
+        _validate_task_hash(task, [current])
+        if record.get("digest") != task.digest:
             raise TaskPilotError("task.changed", "任务描述已被修改，拒绝继续执行")
         return {
             "result": "claimed", "task": task.task_id,
@@ -572,53 +745,79 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
         }
     if git.stop_signal() == "stop":
         return {"result": "stopped"}
-    pending = next((task for task, row in zip(tasks, rows, strict=True) if row.state == "待执行"), None)
+    pending = _pending_task(tasks, rows)
     if pending is None:
         return {"result": "idle", "count": len(tasks)}
-    rows = [Status(pending.task_id, "执行中", now(), executor=session["executor"])
-            if row.task_id == pending.task_id else row for row in rows]
-    write_rows(config, rows)
-    commit = _commit_and_sync(config, git, f"chore(tasks): 认领 {pending.task_id}")
-    session.setdefault("claims", {})[pending.task_id] = {
-        "digest": pending.digest, "claim_commit": commit, "description": pending.description,
+    claimed = _claim_task(config, git, pending, executor)
+    if claimed is None:
+        return {"result": "idle", "count": len(tasks)}
+    task, commit = claimed
+    session.setdefault("claims", {})[task.task_id] = {
+        "digest": task.digest, "claim_commit": commit, "description": task.description,
     }
     save_session(directory, session)
-    final = _find_row(_rows_for(parse_tasks(config.tasks), parse_status(config.status)), pending.task_id)
-    if final.executor != session["executor"]:
-        raise TaskPilotError("task.claimed_elsewhere", f"任务已被其他执行者认领：{pending.task_id}", 4)
-    return {"result": "claimed", "task": pending.task_id, "description": pending.description}
+    final = next(
+        row for row in parse_status(config.status)
+        if row.task_id == task.task_id and row.state == "进行中" and row.executor == executor
+    )
+    if final.digest != task.digest:
+        raise TaskPilotError("task.changed", "远端认领散列码不匹配", 4)
+    return {"result": "claimed", "task": task.task_id, "description": task.description}
 
 
 def complete(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     config = Config.load(root)
     git = Git(root)
-    session = require_session(state_dir(root, git))
+    directory = state_dir(root, git)
+    session = require_session(directory)
     git.require_ready()
+    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
     git.sync(config)
-    tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
-    rows = _rows_for(list(tasks.values()), parse_status(config.status))
-    if args.task not in tasks:
+    if args.task not in {task.task_id for task in parse_tasks(config.tasks)}:
         raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
-    row = _find_row(rows, args.task)
     record = session.get("claims", {}).get(args.task)
-    if row.state != "执行中" or row.executor != session["executor"] or not isinstance(record, dict):
+    if not isinstance(record, dict):
         raise TaskPilotError("task.not_owned", "只能完成本人当前执行的任务")
-    if hashlib.sha256(tasks[args.task].description.encode()).hexdigest() != record.get("digest"):
-        raise TaskPilotError("task.changed", "任务描述已被修改，拒绝完成")
     claim_commit = record.get("claim_commit")
     if not isinstance(claim_commit, str) or not claim_commit:
         raise TaskPilotError("session.invalid", "本地认领记录缺少关联提交，请人工检查", 3)
-    commit = git.task_commit(args.task, claim_commit)
+    business_commit: str | None = None
+
+    def finish(rows: list[Status]) -> list[Status]:
+        tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
+        if args.task not in tasks:
+            raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
+        task = tasks[args.task]
+        candidates = _task_rows(rows, args.task)
+        _validate_task_hash(task, candidates)
+        row = next(
+            (item for item in candidates
+             if item.state == "进行中" and item.executor == session["executor"]), None
+        )
+        if row is None:
+            raise TaskPilotError("task.not_owned", "只能完成本人当前执行的任务")
+        if record.get("digest") != task.digest:
+            raise TaskPilotError("task.changed", "任务描述已被修改，拒绝完成")
+        business = git.task_commit(args.task, claim_commit)
+        if business is None:
+            raise TaskPilotError("task.commit_missing", f"找不到 {args.task} 的关联业务提交")
+        nonlocal business_commit
+        business_commit = business
+        return [
+            Status(row.task_id, task.digest, row.executor, "已完成", row.started, now(),
+                   business, args.note or "-")
+            if item == row else item for item in rows
+        ]
+
+    commit = _cas_status(config, git, f"chore(tasks): 完成 {args.task}", finish)
     if commit is None:
-        raise TaskPilotError("task.commit_missing", f"找不到 {args.task} 的关联业务提交")
-    rows = [Status(row.task_id, "已完成", row.started, now(), commit, row.executor, args.note or "-")
-            if item.task_id == args.task else item for item in rows]
-    write_rows(config, rows)
-    _commit_and_sync(config, git, f"chore(tasks): 完成 {args.task}")
+        raise TaskPilotError("task.contended", "完成状态同步失败，请重试", 4)
     session["claims"].pop(args.task, None)
-    save_session(state_dir(root, git), session)
-    return {"result": "completed", "task": args.task, "commit": commit}
+    save_session(directory, session)
+    if business_commit is None:
+        raise TaskPilotError("task.commit_missing", "缺少关联业务提交", 3)
+    return {"result": "completed", "task": args.task, "commit": business_commit}
 
 
 def fail(args: argparse.Namespace) -> dict[str, Any]:
@@ -628,16 +827,32 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
-    rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
-    if args.task not in {item.task_id for item in rows}:
-        raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
-    row = _find_row(rows, args.task)
-    if row.state != "执行中" or row.executor != session["executor"]:
-        raise TaskPilotError("task.not_owned", "只能标记本人当前执行的任务失败")
-    rows = [Status(row.task_id, "失败", row.started, now(), "-", row.executor, args.reason or "-")
-            if item.task_id == args.task else item for item in rows]
-    write_rows(config, rows)
-    _commit_and_sync(config, git, f"chore(tasks): 失败 {args.task}", allow_dirty=True)
+    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+
+    def mark_failed(rows: list[Status]) -> list[Status]:
+        tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
+        if args.task not in tasks:
+            raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
+        task = tasks[args.task]
+        candidates = _task_rows(rows, args.task)
+        _validate_task_hash(task, candidates)
+        row = next(
+            (item for item in candidates
+             if item.state == "进行中" and item.executor == session["executor"]), None
+        )
+        if row is None:
+            raise TaskPilotError("task.not_owned", "只能标记本人当前执行的任务失败")
+        return [
+            Status(row.task_id, task.digest, row.executor, "失败", row.started, now(),
+                   "-", args.reason or "-")
+            if item == row else item for item in rows
+        ]
+
+    commit = _cas_status(
+        config, git, f"chore(tasks): 失败 {args.task}", mark_failed, allow_dirty=True
+    )
+    if commit is None:
+        raise TaskPilotError("task.contended", "失败状态同步失败，请重试", 4)
     session.get("claims", {}).pop(args.task, None)
     save_session(directory, session)
     return {"result": "failed", "task": args.task}
@@ -649,14 +864,25 @@ def retry(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     require_session(state_dir(root, git))
     git.require_ready()
+    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
     git.sync(config)
-    rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
-    row = _find_row(rows, args.task)
-    if row.state != "失败":
-        raise TaskPilotError("task.not_failed", "只能重试失败任务")
-    rows = [Status(item.task_id, "待执行") if item.task_id == args.task else item for item in rows]
-    write_rows(config, rows)
-    _commit_and_sync(config, git, f"chore(tasks): 重试 {args.task}")
+
+    def reset(rows: list[Status]) -> list[Status]:
+        tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
+        if args.task not in tasks:
+            raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
+        candidates = _task_rows(rows, args.task)
+        _validate_task_hash(tasks[args.task], candidates)
+        if not any(row.state == "失败" for row in candidates):
+            raise TaskPilotError("task.not_failed", "只能重试失败任务")
+        return [
+            Status(row.task_id, "-", "-", "待执行") if row.task_id == args.task else row
+            for row in rows
+        ]
+
+    commit = _cas_status(config, git, f"chore(tasks): 重试 {args.task}", reset)
+    if commit is None:
+        raise TaskPilotError("task.contended", "重试状态同步失败，请重试", 4)
     return {"result": "retried", "task": args.task}
 
 
@@ -719,8 +945,8 @@ def parser() -> argparse.ArgumentParser:
         command = sub.add_parser(name)
         command.add_argument("--repo", help="Git 仓库根；默认当前目录")
         if name == "init":
-            command.add_argument("--tasks", default="docs/tasks/tasks.md")
-            command.add_argument("--status", default="docs/tasks/status.md")
+            command.add_argument("--tasks", default=DEFAULT_TASKS)
+            command.add_argument("--status", default=DEFAULT_STATUS)
         if name in ("complete", "fail", "retry"):
             command.add_argument("task", metavar="TASK")
         if name == "complete":
