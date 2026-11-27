@@ -3,7 +3,7 @@ name: taskpilot
 description: 执行 Git 同步的 Vibe Coding 任务队列。用户要求启动、继续、停止、重试 TaskPilot，或要求依次完成项目配置的远程任务时使用。
 description_zh: 在当前对话中认领、实施并同步任务，不启动独立 Agent。
 user-invocable: true
-argument-hint: "[status|start|stop|retry TASK-0001]"
+argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 ---
 
 # TaskPilot 任务执行工作流
@@ -17,7 +17,14 @@ argument-hint: "[status|start|stop|retry TASK-0001]"
 1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则。
 2. 执行 `status`。缺少 `.taskpilot.toml` 时先 `init`，并请用户提交推送初始配置、任务、状态与路由文件；旧项目仍使用其配置路径。
 3. 工作区不干净、存在进行中的 Git 操作或已有 `post-commit` Hook 时如实报告阻断，不代用户处理改动。
-4. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。执行 `activate`，然后进入循环。
+4. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数、`start` 或 `resume` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，然后进入循环。
+
+## 启动、停止与恢复
+
+- `start`、无参数或 `resume`：需要时先 `resume`，再 `activate`，随后进入循环。
+- `status`：只执行 `status`，不激活、不领取。
+- `stop`：先执行 `stop` 发布精确停止信号，再执行 `status`。若 `current=-`，继续 `deactivate`；若有进行中任务，不中断它，待其完成或失败后由循环执行 `deactivate` 并退出。
+- `retry TASK-0001`：按任务参数执行 `retry`，然后重新进入循环。
 
 ## 循环
 

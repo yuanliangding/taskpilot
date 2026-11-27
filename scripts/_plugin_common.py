@@ -154,7 +154,7 @@ def cursor_wrapper(core: Path) -> str:
         "---\ndescription: 启动、查看或控制 TaskPilot 任务队列\n---\n\n"
         "使用 TaskPilot Skill，通过以下核心执行用户请求：\n\n"
         f"`TASKPILOT_HOST=cursor \"{interpreter}\" \"{core}\" <命令> --repo <项目根>`\n\n"
-        "保留调用方已设置的 TASKPILOT_PROFILE；无参数时激活并循环执行，status 只读查看，stop 停止，retry TASK 重试。\n"
+        "保留调用方已设置的 TASKPILOT_PROFILE；无参数或 start 时激活并循环执行，status 只读查看，stop 发布停止信号并在空闲时停用，resume 清除停止信号后继续，retry TASK 重试。\n"
     )
 
 
@@ -272,8 +272,12 @@ def install_cursor(root: Path, dry_run: bool, upgrade: bool = False) -> dict[str
 def uninstall_cursor(dry_run: bool) -> dict[str, Any]:
     target, wrapper = cursor_paths()
     receipt_file = receipt_path()
+    if not receipt_file.exists() and not receipt_file.is_symlink():
+        if target.exists() or target.is_symlink() or wrapper.exists() or wrapper.is_symlink():
+            raise InstallError("缺少有效的 Cursor 安装回执，拒绝删除")
+        return {"result": "not-installed", "host": "cursor"}
     receipt = load_cursor_receipt(receipt_file)
-    _validate_cursor_receipt(receipt, target, wrapper, expected_version=PLUGIN_VERSION)
+    _validate_cursor_receipt(receipt, target, wrapper, expected_version=None)
     if target.is_symlink() or not target.is_dir():
         raise InstallError("Cursor 插件目录已被修改，拒绝删除；请人工检查")
     if wrapper.is_symlink() or not wrapper.is_file():

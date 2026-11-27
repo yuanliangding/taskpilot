@@ -38,11 +38,18 @@ def main() -> int:
             result = uninstall_cursor(args.dry_run)
         else:
             cli = qoder_cli()
+            listing = qoder_list(cli, repo)
+            installed = qoder_installed(listing, args.scope, repo)
             if args.dry_run:
-                result = {"result": "dry-run", "host": "qoder", "scope": args.scope}
+                result = {
+                    "result": "dry-run" if installed else "not-installed",
+                    "host": "qoder", "scope": args.scope,
+                }
+            elif not installed:
+                result = {"result": "not-installed", "host": "qoder", "scope": args.scope}
             else:
                 run([cli, "plugin", "uninstall", PLUGIN_NAME, "--scope", args.scope], cwd=repo)
-                if qoder_installed(qoder_list(cli, repo), args.scope):
+                if qoder_installed(qoder_list(cli, repo), args.scope, repo):
                     raise InstallError("Qoder 卸载后插件仍存在")
                 result = {"result": "uninstalled", "host": "qoder", "scope": args.scope}
         emit(result)

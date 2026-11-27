@@ -155,7 +155,7 @@ class TestCursor:
     @pytest.mark.parametrize(
         ("field", "value"),
         [
-            ("host", "qoder"), ("version", "9.9.9"), ("name", "other"),
+            ("host", "qoder"), ("name", "other"),
             ("target", "/tmp/other"), ("wrapper", "/tmp/other.md"),
             ("source_hash", "0" * 64), ("wrapper_hash", "0" * 64),
         ],
@@ -171,6 +171,23 @@ class TestCursor:
         assert result.returncode == 2
         assert (home / ".cursor/plugins/local/taskpilot").is_dir()
         assert (home / ".cursor/commands/taskpilot.md").is_file()
+
+    def test_uninstall_accepts_older_managed_receipt(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        receipt_file = home / ".cursor/taskpilot/install-receipt.json"
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        receipt["version"] = "0.2.0"
+        receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 0, result.stderr
+        assert not (home / ".cursor/plugins/local/taskpilot").exists()
+
+    def test_uninstall_is_idempotent_when_absent(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 0, result.stderr
+        assert 'result="not-installed"' in result.stdout
 
     def test_modified_wrapper_refuses_delete(self, install_env) -> None:
         plugin, home, repo, _ = install_env
@@ -243,7 +260,7 @@ class TestQoder:
         assert ["plugin", "validate", "--strict", str(plugin)] in calls
         assert ["plugin", "install", str(plugin), "--scope", "local"] in calls
         assert ["plugin", "uninstall", "taskpilot", "--scope", "local"] in calls
-        assert calls.count(["plugin", "list", "--json"]) == 3
+        assert calls.count(["plugin", "list", "--json"]) == 4
         assert all("--scope" not in call for call in calls if call[:2] == ["plugin", "list"])
 
     def test_existing_same_version_is_idempotent(self, install_env) -> None:
@@ -311,6 +328,15 @@ class TestQoder:
         assert result.returncode == 0, result.stderr
         assert json.loads((tmp_path / "qoder-state").read_text()) == ["local", "project"]
 
+    def test_uninstall_reports_not_installed(self, install_env, tmp_path) -> None:
+        plugin, home, repo, _ = install_env
+        binaries = fake_qoder(tmp_path)
+        result = run(plugin, "uninstall.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert result.returncode == 0, result.stderr
+        assert 'result="not-installed"' in result.stdout
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert calls == [["plugin", "list", "--json"]]
+
     def test_validation_failure_prevents_install(self, install_env, monkeypatch) -> None:
         plugin, home, repo, tmp_path = install_env
         binaries = fake_qoder(tmp_path)
@@ -350,8 +376,10 @@ class TestPackaging:
     def test_skill_and_launcher_contract(self) -> None:
         command = (SOURCE / "commands/taskpilot.md").read_text(encoding="utf-8")
         assert "TASKPILOT_HOST=qoder" in command
+        assert "resume" in command and "stop" in command
         skill = (SOURCE / "skills/taskpilot/SKILL.md").read_text(encoding="utf-8")
         assert skill.startswith("---\n") and "name: taskpilot" in skill
+        assert "resume" in skill and "stop" in skill
         assert len(skill.splitlines()) < 500
         launcher = SOURCE / "bin/taskpilot"
         result = subprocess.run([sys.executable, str(launcher), "--help"], capture_output=True, text=True)

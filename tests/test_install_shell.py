@@ -117,6 +117,7 @@ def test_help_and_version() -> None:
     help_result = subprocess.run(["bash", str(INSTALLER), "--help"], capture_output=True, text=True)
     version_result = subprocess.run(["bash", str(INSTALLER), "--version"], capture_output=True, text=True)
     assert help_result.returncode == 0 and "--host" in help_result.stdout
+    assert "--uninstall" in help_result.stdout
     assert version_result.returncode == 0 and "taskpilot-installer" in version_result.stdout
 
 
@@ -160,6 +161,56 @@ def test_qoder_upgrade_is_forwarded(installer_env) -> None:
     calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert ["plugin", "uninstall", "taskpilot", "--scope", "user", "--keep-data"] in calls
     assert sum(call[:2] == ["plugin", "install"] for call in calls) == 1
+
+
+def test_qoder_uninstall_is_idempotent(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    binaries = tmp_path / "bin"
+    state = tmp_path / "qoder-state"
+    log = tmp_path / "qoder-log"
+    fake_qoder(binaries, state, log)
+    installed = run_installer(
+        source, tmp_path, home, repo, "--host", "qoder", path=binaries, qoder_state=state, qoder_log=log
+    )
+    assert installed.returncode == 0, installed.stderr
+    removed = run_installer(
+        source, tmp_path, home, repo, "--host", "qoder", "--uninstall",
+        path=binaries, qoder_state=state, qoder_log=log,
+    )
+    repeated = run_installer(
+        source, tmp_path, home, repo, "--host", "qoder", "--uninstall",
+        path=binaries, qoder_state=state, qoder_log=log,
+    )
+    assert removed.returncode == 0, removed.stderr
+    assert 'result="uninstalled"' in removed.stdout
+    assert repeated.returncode == 0, repeated.stderr
+    assert 'result="not-installed"' in repeated.stdout
+
+
+def test_cursor_uninstall_dry_run_and_removal(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    installed = run_installer(source, tmp_path, home, repo, "--host", "cursor")
+    assert installed.returncode == 0, installed.stderr
+    dry_run = run_installer(source, tmp_path, home, repo, "--host", "cursor", "--uninstall", "--dry-run")
+    assert dry_run.returncode == 0, dry_run.stderr
+    assert (home / ".cursor/plugins/local/taskpilot").is_dir()
+    removed = run_installer(source, tmp_path, home, repo, "--host", "cursor", "--uninstall")
+    repeated = run_installer(source, tmp_path, home, repo, "--host", "cursor", "--uninstall")
+    assert removed.returncode == 0, removed.stderr
+    assert not (home / ".cursor/plugins/local/taskpilot").exists()
+    assert repeated.returncode == 0, repeated.stderr
+    assert 'result="not-installed"' in repeated.stdout
+
+
+def test_uninstall_rejects_upgrade_and_keeps_project_data(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    conflict = run_installer(source, tmp_path, home, repo, "--host", "cursor", "--uninstall", "--upgrade")
+    assert conflict.returncode == 2 and "cannot be used together" in conflict.stderr
+    marker = repo / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+    assert run_installer(source, tmp_path, home, repo, "--host", "cursor").returncode == 0
+    assert run_installer(source, tmp_path, home, repo, "--host", "cursor", "--uninstall").returncode == 0
+    assert marker.read_text(encoding="utf-8") == "keep"
 
 
 def test_cursor_dry_run_install_and_repeat(installer_env) -> None:

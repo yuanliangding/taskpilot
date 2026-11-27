@@ -11,6 +11,7 @@ SCOPE=""
 REF="$DEFAULT_REF"
 REPO_PATH="$PWD"
 UPGRADE=0
+UNINSTALL=0
 DRY_RUN=0
 
 usage() {
@@ -28,6 +29,7 @@ Options:
   --ref branch|tag|commit    Source ref (default: main)
   --repo PATH               Target project directory (default: current directory)
   --upgrade                 Replace a managed older installation
+  --uninstall               Remove the installation without deleting project data
   --dry-run                 Validate and preview without changing the host
   --version                 Print installer version
   -h, --help                Show this help
@@ -73,6 +75,10 @@ while [[ $# -gt 0 ]]; do
       UPGRADE=1
       shift
       ;;
+    --uninstall)
+      UNINSTALL=1
+      shift
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
@@ -103,6 +109,7 @@ esac
 
 [[ -n "$REF" && "$REF" != -* ]] || fail "invalid --ref: $REF"
 [[ -n "$REPO_URL" && "$REPO_URL" != -* ]] || fail "invalid repository URL"
+[[ "$UPGRADE" -eq 0 || "$UNINSTALL" -eq 0 ]] || fail "--upgrade and --uninstall cannot be used together"
 
 for dependency in curl git python3; do
   has_command "$dependency" || fail "missing dependency: $dependency"
@@ -147,6 +154,21 @@ fi
 git -C "$CLONE_DIR" checkout -q --detach FETCH_HEAD
 
 [[ -f "$CLONE_DIR/scripts/install.py" ]] || fail "downloaded source is not a TaskPilot repository"
+
+if [[ "$UNINSTALL" -eq 1 ]]; then
+  [[ -f "$CLONE_DIR/scripts/uninstall.py" ]] || fail "downloaded source has no uninstaller"
+  UNINSTALL_ARGS=(--host "$HOST" --scope "$SCOPE" --repo "$REPO_PATH")
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    UNINSTALL_ARGS+=(--dry-run)
+  fi
+  python3 "$CLONE_DIR/scripts/uninstall.py" "${UNINSTALL_ARGS[@]}"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf 'Dry run complete; no host files were changed.\n'
+  else
+    printf 'TaskPilot is uninstalled. Project task files were kept.\n'
+  fi
+  exit 0
+fi
 
 INSTALL_ARGS=(--host "$HOST" --scope "$SCOPE" --repo "$REPO_PATH")
 if [[ "$UPGRADE" -eq 1 ]]; then

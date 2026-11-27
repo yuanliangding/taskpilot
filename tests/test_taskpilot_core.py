@@ -354,6 +354,50 @@ class TestLifecycle:
         git(repo, "commit", "--allow-empty", "-m", "chore: resume", "-m", "Taskpilot: resume")
         assert core.claim(args(repo, "claim"))["result"] == "claimed"
 
+    def test_core_stop_and_resume_commands(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        stopped = core.stop_project(args(repo, "stop"))
+        assert stopped["result"] == "stopped" and stopped["local_applied"] == "true"
+        assert core.Git(repo).stop_signal() == "stop"
+        assert core.Git(remote).stop_signal("main") == "stop"
+        assert core.claim(args(repo, "claim"))["result"] == "stopped"
+        assert core.stop_project(args(repo, "stop"))["result"] == "unchanged"
+        resumed = core.resume_project(args(repo, "resume"))
+        assert resumed["result"] == "resumed" and resumed["local_applied"] == "true"
+        assert core.Git(remote).stop_signal("main") == "run"
+        assert core.claim(args(repo, "claim"))["result"] == "claimed"
+
+    def test_stop_command_preserves_dirty_worktree(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        core.claim(args(repo, "claim"))
+        partial = repo / "partial.txt"
+        partial.write_text("keep me\n", encoding="utf-8")
+        stopped = core.stop_project(args(repo, "stop"))
+        assert stopped["result"] == "stopped" and stopped["local_applied"] == "false"
+        assert partial.read_text(encoding="utf-8") == "keep me\n"
+        assert core.Git(remote).stop_signal("main") == "stop"
+
+    def test_stop_between_registration_and_claim_blocks_start(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        writer = clone(remote, "writer", tmp_path)
+        activate(repo)
+        publish = core._publish_claim
+
+        def publish_then_stop(config, git_client, rows, message):
+            commit = publish(config, git_client, rows, message)
+            if message.startswith("chore(tasks): 登记"):
+                git(writer, "pull", "--rebase")
+                git(writer, "commit", "--allow-empty", "-m", "chore: pause", "-m", "Taskpilot: stop")
+                git(writer, "push")
+            return commit
+
+        monkeypatch.setattr(core, "_publish_claim", publish_then_stop)
+        assert core.claim(args(repo, "claim"))["result"] == "stopped"
+        assert core.Git(remote).stop_signal("main") == "stop"
+        assert all(row.state != "进行中" for row in status_rows(repo))
+
     def test_wait_detects_remote_stop_after_fetch(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
         repo = clone(remote, "worker", tmp_path)
         writer = clone(remote, "writer", tmp_path)

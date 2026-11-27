@@ -64,6 +64,10 @@ class TaskPilotError(Exception):
         self.exit_code = exit_code
 
 
+class _StopRequested(Exception):
+    """Internal control flow for a stop signal observed during claim CAS."""
+
+
 @dataclass(frozen=True)
 class Config:
     root: Path
@@ -488,6 +492,55 @@ class Git:
                 return "stop" if line == STOP else "run"
         return "run"
 
+    def publish_signal(self, config: Config, signal: str) -> dict[str, Any]:
+        """Publish an exact stop/resume trailer without touching the worktree."""
+        if signal not in (STOP, RESUME):
+            raise TaskPilotError("signal.invalid", "未知的 TaskPilot 控制信号")
+        self.require_ready(allow_dirty=True)
+        upstream = self.require_upstream(config)
+        branch = self.upstream_branch(config)
+        clean = self.clean()
+        if clean:
+            self.sync(config)
+        else:
+            self.run("fetch", config.remote)
+            if self.run("rev-parse", "HEAD") != self.run("rev-parse", upstream):
+                raise TaskPilotError(
+                    "git.local_diverged", "工作区有改动且本地分支与远端不一致；请先完成或保存改动", 3
+                )
+        desired = "stop" if signal == STOP else "run"
+        message = "chore(tasks): 暂停自动执行" if signal == STOP else "chore(tasks): 恢复自动执行"
+        for _attempt in range(MAX_STATE_ATTEMPTS):
+            base = self.run("rev-parse", upstream)
+            if self.stop_signal(upstream) == desired:
+                if clean:
+                    self.pull()
+                return {
+                    "result": "unchanged", "signal": desired,
+                    "local_applied": str(clean).lower(),
+                }
+            tree = self.run("rev-parse", f"{base}^{{tree}}")
+            commit = self.run("commit-tree", tree, "-p", base, input_text=f"{message}\n\n{signal}\n")
+            try:
+                self.run("push", config.remote, f"{commit}:refs/heads/{branch}")
+            except TaskPilotError:
+                self.run("fetch", config.remote)
+                remote = self.run("rev-parse", upstream, check=False)
+                if remote == commit:
+                    pass
+                elif remote != base:
+                    continue
+                else:
+                    raise
+            if clean:
+                self.pull()
+            return {
+                "result": "stopped" if signal == STOP else "resumed",
+                "signal": desired, "commit": self.run("rev-parse", "--short", commit),
+                "local_applied": str(clean).lower(),
+            }
+        raise TaskPilotError("signal.contended", "发布停止信号时远端持续更新，请重试", 4)
+
     def task_commit(self, task_id: str, since: str) -> str | None:
         commits = self.run("rev-list", "--reverse", f"{since}..HEAD", check=False)
         for commit in commits.splitlines():
@@ -757,6 +810,16 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     return {"result": "inactive"}
 
 
+def stop_project(args: argparse.Namespace) -> dict[str, Any]:
+    root = repository(Path(args.repo).resolve() if args.repo else None)
+    return Git(root).publish_signal(Config.load(root), STOP)
+
+
+def resume_project(args: argparse.Namespace) -> dict[str, Any]:
+    root = repository(Path(args.repo).resolve() if args.repo else None)
+    return Git(root).publish_signal(Config.load(root), RESUME)
+
+
 def _cas_status(
     config: Config, git: Git, message: str, transform: Callable[[list[Status]], list[Status]],
     *, allow_dirty: bool = False
@@ -803,6 +866,8 @@ def _claim_task(
     profile_digest = routing.profile_digest if routing is not None else None
     for _attempt in range(MAX_STATE_ATTEMPTS):
         git.sync(config)
+        if git.stop_signal() == "stop":
+            raise _StopRequested
         tasks = parse_tasks(config.tasks)
         current_task = next((item for item in tasks if item.task_id == task.task_id), None)
         if current_task is None:
@@ -906,7 +971,10 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
     if pending is None:
         return {"result": "idle", "count": len(tasks), **routing_info}
-    claimed = _claim_task(config, git, pending, executor, routing)
+    try:
+        claimed = _claim_task(config, git, pending, executor, routing)
+    except _StopRequested:
+        return {"result": "stopped"}
     if claimed is None:
         return {"result": "idle", "count": len(tasks)}
     task, commit, routing_digest = claimed
@@ -1110,7 +1178,10 @@ def run_hook() -> int:
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="taskpilot", description="宿主中立的 Vibe Coding 任务队列")
     sub = result.add_subparsers(dest="command", required=True)
-    for name in ("init", "status", "activate", "deactivate", "claim", "complete", "fail", "retry", "wait"):
+    for name in (
+        "init", "status", "activate", "deactivate", "stop", "resume", "claim",
+        "complete", "fail", "retry", "wait",
+    ):
         command = sub.add_parser(name)
         command.add_argument("--repo", help="Git 仓库根；默认当前目录")
         if name == "init":
@@ -1133,7 +1204,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     handlers = {
         "init": init_project, "status": status_project, "activate": activate,
-        "deactivate": deactivate, "claim": claim, "complete": complete,
+        "deactivate": deactivate, "stop": stop_project, "resume": resume_project,
+        "claim": claim, "complete": complete,
         "fail": fail, "retry": retry, "wait": wait_for_tasks,
     }
     try:
