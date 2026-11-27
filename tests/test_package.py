@@ -62,6 +62,8 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
         assert "scripts/task_routing.py" in names
         assert "templates/agents.toml" in names
         assert "templates/routing.toml" in names
+        assert "assets/architecture.svg" in names
+        assert "assets/handshake.svg" in names
         assert "LICENSE" in names
         assert not any(name.startswith(("tests/", ".git/", ".github/")) for name in names)
         assert not any(name.endswith((".pyc", ".pyo", ".pem", ".key")) for name in names)

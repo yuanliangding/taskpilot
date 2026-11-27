@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-labelledby="title desc">
+  <title id="title">TaskPilot 工作原理</title>
+  <desc id="desc">当前 IDE Agent 通过 TaskPilot 核心读取项目任务与路由配置，使用两阶段握手认领任务，并通过 Git 同步状态。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="520" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#ecfeff"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="520" rx="28" fill="url(#bg)"/>
+  <text x="60" y="72" fill="#0f172a" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="34" font-weight="700">TaskPilot 把任务队列接进当前对话</text>
+  <text x="60" y="112" fill="#475569" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="20">核心只管理状态与同步；真正阅读、修改和验证代码的是当前 IDE Agent。</text>
+
+  <g transform="translate(60 180)">
+    <rect width="280" height="210" rx="22" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+    <circle cx="48" cy="52" r="22" fill="#0f766e"/>
+    <path d="M37 52l7 7 15-17" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="84" y="60" fill="#0f172a" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700">当前 IDE Agent</text>
+    <text x="30" y="112" fill="#334155" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">Qoder / Cursor 当前会话</text>
+    <text x="30" y="148" fill="#334155" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">实施任务 · 运行项目验证</text>
+    <text x="30" y="184" fill="#475569" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="16">不启动独立后台 Agent</text>
+  </g>
+
+  <g transform="translate(430 155)">
+    <rect width="340" height="260" rx="24" fill="#0f766e"/>
+    <text x="30" y="52" fill="#ccfbf1" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18" font-weight="700">TASKPILOT CORE</text>
+    <text x="30" y="94" fill="#ffffff" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="25" font-weight="700">路由过滤与状态机</text>
+    <text x="30" y="136" fill="#d1fae5" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">工具 / 模型 / 能力 / 时间窗口</text>
+    <line x1="30" y1="158" x2="310" y2="158" stroke="#5eead4" opacity="0.5"/>
+    <text x="30" y="194" fill="#d1fae5" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">已就绪 → 进行中 → 已完成</text>
+    <text x="30" y="230" fill="#d1fae5" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">Git CAS 发布 · 停止 / 恢复信号</text>
+  </g>
+
+  <g transform="translate(860 180)">
+    <rect width="280" height="210" rx="22" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+    <text x="30" y="58" fill="#0f172a" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700">Git 远端</text>
+    <text x="30" y="108" fill="#334155" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">任务与状态文件</text>
+    <text x="30" y="144" fill="#334155" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="18">每次状态变更独立提交</text>
+    <text x="30" y="180" fill="#475569" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="16">push / fetch / pull</text>
+  </g>
+
+  <path d="M340 270h70" fill="none" stroke="#0f766e" stroke-width="4" marker-end="url(#arrow)"/>
+  <path d="M770 270h70" fill="none" stroke="#0f766e" stroke-width="4" marker-end="url(#arrow)"/>
+  <path d="M790 315h-60" fill="none" stroke="#0f766e" stroke-width="3" stroke-dasharray="8 7" marker-end="url(#arrow)"/>
+  <text x="352" y="250" fill="#0f766e" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">命令</text>
+  <text x="780" y="250" fill="#0f766e" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">同步</text>
+
+  <g transform="translate(60 430)">
+    <rect width="1080" height="58" rx="16" fill="#ffffff" stroke="#99f6e4" stroke-width="2"/>
+    <text x="26" y="36" fill="#0f766e" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="700">项目工作目录</text>
+    <text x="210" y="36" fill="#334155" font-family="Arial, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="17">taskpilot/tasks.md · status.md · agents.toml · routing.toml</text>
+  </g>
+</svg>
