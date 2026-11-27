@@ -1,4 +1,6 @@
 # TaskPilot execution profiles. Model and capability declarations are user-managed.
+# Replace model-a/model-b/model-c with labels matching the models you actually use.
+# TaskPilot checks eligibility; it does not detect or switch the host's current model.
 version = 1
 default_profile = "qoder-default"
 
@@ -23,11 +25,14 @@ models = ["model-a"]
 capabilities = ["backend", "tests"]
 enabled = true
 
-# Optional off-peak availability for discounted models.
+# Optional profile-wide availability, for example when a model is discounted.
+# Task-specific windows belong in routing.toml. Start is inclusive, end is exclusive;
+# days names the starting day when a window crosses midnight.
 # [profiles.qoder-default.schedule]
 # timezone = "Asia/Shanghai"
 # windows = [
-#   { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" }
+#   { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+#   { days = ["sat", "sun"], start = "00:00", end = "24:00" }
 # ]
 
 [profiles.cursor-default]

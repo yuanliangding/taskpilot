@@ -241,42 +241,141 @@ TaskPilot 不直接相信“我看到任务还没人做”，而是用两次可�
 
 ## 工具、模型与错峰路由
 
-特殊执行信息放在项目工作目录，不写进任务描述，也不新增 slash 参数。
+### 三个文件分别写什么
 
-`taskpilot/agents.toml` 声明执行档案：
+任务描述和执行约束分开保存，不要给 `tasks.md` 增加工具、模型或时间列：
+
+| 文件 | 内容 | 示例 |
+| --- | --- | --- |
+| `taskpilot/tasks.md` | 不可变任务清单，只写任务 ID 和业务描述 | `TASK-0001 → 梳理后端架构` |
+| `taskpilot/agents.toml` | 当前工具实际可用的模型，以及执行档案的能力和可用时段 | `tool = "qoder"`、`models = ["model-a"]` |
+| `taskpilot/routing.toml` | 某个任务允许由谁、用哪个模型、在什么时段开始 | `[tasks.TASK-0001]` |
+
+`routing.toml` 就是任务约束文件，通过任务 ID 与 `tasks.md` 关联。没有路由配置的任务保持不限制；新增任务时无需修改任务表格格式。
+
+### 完整实例
+
+假设 `TASK-0001` 是后端任务，希望只由 Qoder 的 `model-a` 在工作日 `18:00` 到次日 `08:00` 的错峰窗口开始。
+
+第一步，在 `taskpilot/tasks.md` 中只写业务任务：
+
+```text
+| 任务ID | 任务描述 |
+| --- | --- |
+| TASK-0001 | 梳理后端架构并补充改进建议 |
+```
+
+复杂任务仍可使用 `@tasks/TASK-0001.md` 引用独立说明文件。工具、模型和时间窗口不要写进描述，否则修改描述会改变任务散列码。
+
+第二步，在 `taskpilot/agents.toml` 中声明工具、模型和执行档案。下面的配置可与初始化模板一起使用：
 
 ```toml
+version = 1
+default_profile = "qoder-default"
+
+[hosts]
+qoder = "qoder-default"
+cursor = "cursor-default"
+
+[tools.qoder]
+models = ["model-a", "model-b"]
+
+[tools.cursor]
+models = ["model-c"]
+
+[capabilities]
+backend = "后端开发"
+frontend = "前端开发"
+tests = "测试与验证"
+
 [profiles.qoder-default]
 tool = "qoder"
 models = ["model-a"]
 capabilities = ["backend", "tests"]
 enabled = true
+
+[profiles.cursor-default]
+tool = "cursor"
+models = ["model-c"]
+capabilities = ["frontend", "tests"]
+enabled = true
 ```
 
-`taskpilot/routing.toml` 为任务设置硬约束：
+`model-a`、`model-b`、`model-c` 是示例标识符，请替换成你实际使用的模型名称，并确保 `[tools.*].models` 与 `[profiles.*].models` 一致。TaskPilot 只按这些声明判断资格，不会自动探测或切换 IDE 当前模型；启动队列前，当前 Agent 实际使用的工具和模型必须与所选执行档案一致。
+
+第三步，在 `taskpilot/routing.toml` 中按任务 ID 设置硬约束：
 
 ```toml
+version = 1
+
 [tasks.TASK-0001]
 tools = ["qoder"]
 models = ["model-a"]
-capabilities = ["backend", "tests"]
+capabilities = ["backend"]
 
 [tasks.TASK-0001.schedule]
 timezone = "Asia/Shanghai"
 windows = [
-  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" }
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+]
+
+# 只限制工具和模型、不限制开始时间的另一个任务
+[tasks.TASK-0002]
+tools = ["cursor"]
+models = ["model-c"]
+```
+
+`TASK-0002` 必须已经存在于 `tasks.md`，否则配置校验会报“未知任务”。如果只想限制其中一项，删除其他字段即可。
+
+### 工具和模型字段
+
+| 字段 | 含义 | 示例 |
+| --- | --- | --- |
+| `tools` | 允许的工具标识符 | `tools = ["qoder"]` |
+| `models` | 允许的模型标识符 | `models = ["model-a"]` |
+| `capabilities` | 允许的能力，执行档案至少具备其中一项 | `capabilities = ["backend", "tests"]` |
+| `schedule` | 允许开始任务的时间窗口 | 见下文 |
+
+匹配规则：
+
+- 同一字段内是 **OR**，不同字段之间是 **AND**。例如 `tools = ["qoder", "cursor"]` 表示两种工具都可以，但若同时写了 `models = ["model-a"]`，当前档案还必须实际声明了 `model-a`。
+- 字段缺失表示不限制；显式空数组表示永不匹配。`tools = []`、`models = []`、`capabilities = []` 都是有效的禁用方式。
+- `tools` 引用 `agents.toml` 中声明的工具，`models` 引用任一工具已声明的模型，`capabilities` 引用已声明的能力。拼写错误会阻止启动，不会静默放行。
+- 模型标识符是全局匹配的，但最终仍要求当前执行档案的 `models` 包含至少一个指定模型。
+
+### 错峰时间窗口
+
+时间窗口写在任务路由或执行档案中：
+
+```toml
+[tasks.TASK-0001.schedule]
+timezone = "Asia/Shanghai"
+windows = [
+  # 工作日夜间；days 表示开始日期，跨午夜后仍属于同一窗口
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+  # 周末全天；多个窗口之间是 OR
+  { days = ["sat", "sun"], start = "00:00", end = "24:00" },
 ]
 ```
 
-匹配规则很简单：
+- `days` 使用小写英文：`mon`、`tue`、`wed`、`thu`、`fri`、`sat`、`sun`。
+- `start` 含边界，`end` 不含边界，格式为 24 小时制 `HH:MM`；`24:00` 只能作为结束时间。开始和结束不能相同。
+- `start < end` 表示当天窗口；`start > end` 表示跨午夜窗口，`days` 对应开始日。例如周五 `18:00` 到 `08:00` 覆盖周五晚上和周六早上。
+- 多个 `windows` 是 OR；`windows = []` 表示该层级永不开放。
+- `timezone` 推荐使用 IANA 时区（如 `Asia/Shanghai`），可正确处理夏令时；省略时默认为运行 TaskPilot 机器的 `localtime`。
+- 任务窗口与执行档案窗口取交集。若只想限制所有任务，把 `[profiles.qoder-default.schedule]` 写在 `agents.toml`；只想限制某个任务，则把 `[tasks.TASK-xxxx.schedule]` 写在 `routing.toml`。
 
-- 同一字段内是 **OR**，不同字段之间是 **AND**。
-- 字段缺失表示不限制；显式空数组表示永不匹配。
-- 任务窗口与档案窗口取交集，支持跨午夜、IANA 时区和夏令时。
-- 不合格任务不会留下 `已就绪` 记录，也不会阻塞后续合格任务。
-- 模型和能力由你在配置中声明，TaskPilot 不自动探测真实模型。
+### 实际运行行为
 
-完整模板见 [agents.toml](templates/agents.toml) 和 [routing.toml](templates/routing.toml)。
+以上面的 `TASK-0001` 为例：
+
+- 周五 `17:59`，Qoder 不会登记任务；队列返回空闲并给出下一窗口的重试时间。
+- 周五 `18:00`，工具、模型、能力和时间窗口都匹配，Qoder 才能进入领取握手。
+- Cursor 或其他未声明 `model-a` 的档案不会领取该任务。
+- 不合格任务不会留下 `已就绪` 记录，也不会阻塞后面合格的任务。
+- 时间窗口只控制**开始领取**，不会在窗口结束时强制中断已经开始的任务。若优惠有硬性截止时间，需要在宿主或外部运行器中另行设置超时。
+
+初始化模板 [agents.toml](templates/agents.toml) 和 [routing.toml](templates/routing.toml) 也包含可直接取消注释的示例。首次添加或修改执行档案后，先执行 `/taskpilot stop`，再执行 `/taskpilot start` 重新激活；已认领任务的路由在执行中变化会触发 `routing.changed`，需先安全释放或失败任务，再重新领取。
 
 ## 失败、重试与安全边界
 

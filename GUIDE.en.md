@@ -241,42 +241,141 @@ Task descriptions carry a SHA-256 digest. Changing a description after registrat
 
 ## Tools, Models, and Off-Peak Routing
 
-Special execution metadata lives in the project working directory, not in task descriptions or new slash arguments.
+### Which File Gets Which Setting
 
-`taskpilot/agents.toml` declares execution profiles:
+Task descriptions and execution constraints are stored separately. Do not add tool, model, or time columns to `tasks.md`:
+
+| File | Contents | Example |
+| --- | --- | --- |
+| `taskpilot/tasks.md` | Immutable task list containing only task IDs and business descriptions | `TASK-0001 → Review the backend architecture` |
+| `taskpilot/agents.toml` | Models available to each tool, plus profile capabilities and availability | `tool = "qoder"`, `models = ["model-a"]` |
+| `taskpilot/routing.toml` | Who may start a task, with which model, and during which hours | `[tasks.TASK-0001]` |
+
+`routing.toml` is the task constraint file and links to `tasks.md` by task ID. Tasks without routing entries remain unrestricted, and adding a task does not require changing the task-table format.
+
+### Complete Example
+
+Suppose `TASK-0001` is a backend task that should start only under Qoder with `model-a`, during weekday off-peak hours from `18:00` to `08:00` the next morning.
+
+First, write only the business task in `taskpilot/tasks.md`:
+
+```text
+| Task ID | Description |
+| --- | --- |
+| TASK-0001 | Review the backend architecture and suggest improvements |
+```
+
+Complex tasks can still use an `@tasks/TASK-0001.md` reference to a standalone description. Do not put tools, models, or time windows in the description, because changing it changes the task digest.
+
+Second, declare tools, models, and execution profiles in `taskpilot/agents.toml`. This configuration matches the initialization template:
 
 ```toml
+version = 1
+default_profile = "qoder-default"
+
+[hosts]
+qoder = "qoder-default"
+cursor = "cursor-default"
+
+[tools.qoder]
+models = ["model-a", "model-b"]
+
+[tools.cursor]
+models = ["model-c"]
+
+[capabilities]
+backend = "Backend development"
+frontend = "Frontend development"
+tests = "Testing and verification"
+
 [profiles.qoder-default]
 tool = "qoder"
 models = ["model-a"]
 capabilities = ["backend", "tests"]
 enabled = true
+
+[profiles.cursor-default]
+tool = "cursor"
+models = ["model-c"]
+capabilities = ["frontend", "tests"]
+enabled = true
 ```
 
-`taskpilot/routing.toml` sets hard constraints for tasks:
+`model-a`, `model-b`, and `model-c` are example identifiers. Replace them with your actual model names and keep `[tools.*].models` and `[profiles.*].models` consistent. TaskPilot only evaluates these declarations; it does not detect or switch the IDE's current model. Before starting the queue, the active agent's actual tool and model must match the selected profile.
+
+Third, set hard constraints by task ID in `taskpilot/routing.toml`:
 
 ```toml
+version = 1
+
 [tasks.TASK-0001]
 tools = ["qoder"]
 models = ["model-a"]
-capabilities = ["backend", "tests"]
+capabilities = ["backend"]
 
 [tasks.TASK-0001.schedule]
 timezone = "Asia/Shanghai"
 windows = [
-  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" }
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+]
+
+# Another task constrained by tool and model, but not by start time
+[tasks.TASK-0002]
+tools = ["cursor"]
+models = ["model-c"]
+```
+
+`TASK-0002` must already exist in `tasks.md`; otherwise validation reports an unknown task. If you want only one constraint, remove the other fields.
+
+### Tool and Model Fields
+
+| Field | Meaning | Example |
+| --- | --- | --- |
+| `tools` | Allowed tool identifiers | `tools = ["qoder"]` |
+| `models` | Allowed model identifiers | `models = ["model-a"]` |
+| `capabilities` | Allowed capabilities; the profile must have at least one | `capabilities = ["backend", "tests"]` |
+| `schedule` | Time windows in which the task may start | See below |
+
+Matching rules:
+
+- Values within one field use **OR**; different fields use **AND**. For example, `tools = ["qoder", "cursor"]` allows either tool, but when `models = ["model-a"]` is also present, the active profile must declare `model-a`.
+- A missing field is unrestricted; an explicit empty array never matches. `tools = []`, `models = []`, and `capabilities = []` are valid ways to disable matching.
+- `tools` references tools declared in `agents.toml`, `models` references models declared by any tool, and `capabilities` references declared capabilities. Typos prevent startup instead of silently allowing a task.
+- Model identifiers are matched globally, but the active profile's `models` must still contain at least one requested model.
+
+### Off-Peak Time Windows
+
+Time windows can be set in either a task route or an execution profile:
+
+```toml
+[tasks.TASK-0001.schedule]
+timezone = "Asia/Shanghai"
+windows = [
+  # Weekday nights; days identifies the start day of an overnight window
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+  # All weekend; multiple windows use OR
+  { days = ["sat", "sun"], start = "00:00", end = "24:00" },
 ]
 ```
 
-The matching rules are simple:
+- `days` uses lowercase English: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`.
+- `start` is inclusive and `end` is exclusive. Both use 24-hour `HH:MM`; `24:00` is allowed only as an end time. Start and end cannot be equal.
+- `start < end` is a same-day window. `start > end` crosses midnight, and `days` refers to the starting day. For example, Friday `18:00` to `08:00` covers Friday night and Saturday morning.
+- Multiple `windows` use OR; `windows = []` means that level is never open.
+- IANA time zones such as `Asia/Shanghai` are recommended and handle daylight saving time. When omitted, `timezone` defaults to `localtime` on the machine running TaskPilot.
+- Task and profile windows are intersected. To constrain every task, add `[profiles.qoder-default.schedule]` to `agents.toml`; to constrain one task, add `[tasks.TASK-xxxx.schedule]` to `routing.toml`.
 
-- Fields within the same dimension use **OR**; different dimensions use **AND**.
-- A missing field means unrestricted; an explicit empty array never matches.
-- Task windows and profile windows are intersected, including overnight windows, IANA time zones, and daylight saving time.
+### Runtime Behavior
+
+For the `TASK-0001` example above:
+
+- At Friday `17:59`, Qoder does not register the task. The queue reports idle and provides a retry time for the next window.
+- At Friday `18:00`, Qoder may enter the claim handshake only if tool, model, capability, and time constraints all match.
+- Cursor and profiles that do not declare `model-a` cannot claim the task.
 - Ineligible tasks leave no `Ready` record and do not block later eligible tasks.
-- Models and capabilities are declared in your configuration; TaskPilot does not detect the real model automatically.
+- Time windows control when a task may **start being claimed**. They do not forcibly interrupt a task already running when the window closes. If discounted pricing has a hard cutoff, configure a timeout in the host or an external runner.
 
-See the complete [agents.toml](templates/agents.toml) and [routing.toml](templates/routing.toml) templates.
+The initialization templates [agents.toml](templates/agents.toml) and [routing.toml](templates/routing.toml) also include examples that can be uncommented directly. After adding or changing an execution profile for the first time, run `/taskpilot stop` and then `/taskpilot start` to reactivate. Changing a claimed task's route during execution triggers `routing.changed`; safely release or fail the task before claiming it again.
 
 ## Failures, Retries, and Safety Boundaries
 

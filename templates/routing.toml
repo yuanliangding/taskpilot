@@ -1,10 +1,14 @@
-# Optional hard constraints keyed by task ID. Missing fields mean unrestricted.
+# Optional hard constraints keyed by task ID from tasks.md.
+# Missing fields mean unrestricted; values within a field are OR, fields are AND.
+# Empty tools/models/capabilities arrays never match. Windows control task start only.
 version = 1
 
+# Example A: one task, one tool/model, weekday overnight off-peak hours.
+# Uncomment only after TASK-0001 exists in tasks.md and model-a exists in agents.toml.
 # [tasks.TASK-0001]
 # tools = ["qoder"]
 # models = ["model-a"]
-# capabilities = ["backend", "tests"]
+# capabilities = ["backend"]
 #
 # [tasks.TASK-0001.schedule]
 # timezone = "Asia/Shanghai"
@@ -12,3 +16,12 @@ version = 1
 #   { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
 #   { days = ["sat", "sun"], start = "00:00", end = "24:00" }
 # ]
+#
+# Example B: tool/model constraints without a time window.
+# [tasks.TASK-0002]
+# tools = ["cursor"]
+# models = ["model-c"]
+#
+# Example C: disable a task for every profile until this entry is removed.
+# [tasks.TASK-0003]
+# tools = []

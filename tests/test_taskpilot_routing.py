@@ -253,6 +253,30 @@ class TestSchedules:
         assert routing.schedule_allowed(full_day, datetime.fromisoformat("2026-11-29T23:59:00+08:00"))
         assert not routing.schedule_allowed(full_day, datetime.fromisoformat("2026-11-30T00:00:00+08:00"))
 
+    def test_window_boundaries_are_start_inclusive_end_exclusive(self) -> None:
+        overnight = routing.Schedule(
+            "Asia/Shanghai",
+            (routing.TimeWindow(frozenset({4}), 18 * 60, 8 * 60),),
+        )
+        assert not routing.schedule_allowed(
+            overnight, datetime.fromisoformat("2026-11-27T17:59:00+08:00")
+        )
+        assert routing.schedule_allowed(
+            overnight, datetime.fromisoformat("2026-11-27T18:00:00+08:00")
+        )
+        assert routing.schedule_allowed(
+            overnight, datetime.fromisoformat("2026-11-28T07:59:00+08:00")
+        )
+        assert not routing.schedule_allowed(
+            overnight, datetime.fromisoformat("2026-11-28T08:00:00+08:00")
+        )
+
+    def test_empty_windows_never_match(self) -> None:
+        schedule = routing.Schedule("Asia/Shanghai", ())
+        moment = datetime.fromisoformat("2026-11-27T12:00:00+08:00")
+        assert not routing.schedule_allowed(schedule, moment)
+        assert routing.next_allowed((schedule,), moment) is None
+
     def test_next_allowed_uses_intersection(self) -> None:
         task = routing.Schedule(
             "Asia/Shanghai",
@@ -351,6 +375,40 @@ class TestRoutingLifecycle:
         beta = clone(queue, "beta", tmp_path)
         activate(beta, monkeypatch, "beta")
         assert core.claim(args(beta, "claim"))["task"] == "TASK-0003"
+
+    def test_combined_tool_model_and_off_peak_window_controls_claim(
+        self, queue: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        writer = clone(queue, "writer", tmp_path)
+        (writer / "taskpilot/routing.toml").write_text(
+            "version = 1\n[tasks.TASK-0001]\ntools = [\"alpha\"]\nmodels = [\"m1\"]\n"
+            "[tasks.TASK-0001.schedule]\ntimezone = \"Asia/Shanghai\"\n"
+            "windows = [{ days = [\"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\"], "
+            "start = \"18:00\", end = \"20:00\" }]\n"
+            "[tasks.TASK-0002]\ntools = [\"beta\"]\nmodels = [\"m1\"]\n"
+            "[tasks.TASK-0003]\ntools = [\"alpha\"]\nmodels = [\"m2\"]\n",
+            encoding="utf-8",
+        )
+        commit(writer, "test: combined tool model and off-peak route")
+        git(writer, "push")
+        alpha = clone(queue, "alpha", tmp_path)
+        beta = clone(queue, "beta", tmp_path)
+        activate(alpha, monkeypatch, "alpha")
+        activate(beta, monkeypatch, "beta")
+        monkeypatch.setattr(
+            core, "current_time", lambda: datetime.fromisoformat("2026-11-27T12:00:00+08:00")
+        )
+        alpha_result = core.claim(args(alpha, "claim"))
+        beta_result = core.claim(args(beta, "claim"))
+        assert alpha_result["result"] == "idle" and alpha_result["deferred"] == 3
+        assert alpha_result["next_retry_after"] == 6 * 60 * 60
+        assert beta_result["result"] == "idle" and beta_result["deferred"] == 3
+        assert rows(alpha) == [] and rows(beta) == []
+        monkeypatch.setattr(
+            core, "current_time", lambda: datetime.fromisoformat("2026-11-27T19:00:00+08:00")
+        )
+        assert core.claim(args(alpha, "claim"))["task"] == "TASK-0001"
+        assert core.claim(args(beta, "claim"))["result"] == "idle"
 
     def test_schedule_defers_without_registration_then_opens(
         self, queue: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
