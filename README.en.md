@@ -1,10 +1,10 @@
-# TaskPilot (Agent Task Spirit)
+# TaskPilot (Agent Task Sprite)
 
 [中文](README.md) · [Guide](GUIDE.en.md)
 
 TaskPilot connects a task queue to your current Qoder or Cursor conversation: you add tasks in order, and the agent claims, implements, verifies, and synchronizes them one by one. It **does not launch a background agent or require a resident process**. When you close the IDE, the loop stops and resumes from its persisted state the next time you invoke it.
 
-<img src="assets/logo.svg" alt="TaskPilot Agent Task Spirit logo" width="96" />
+<img src="assets/logo.svg" alt="TaskPilot Agent Task Sprite: a task card with a routing wing and handoff trail" width="96" />
 
 ## When to Use It
 
@@ -18,7 +18,7 @@ I use one computer at home and another at work, and I switch between documentati
 
 However, I do not want progress to depend on someone sitting beside a computer. When I am away, I still want to see what every machine is working on. That requires a remote communication approach that works across Linux, Windows, and mobile devices.
 
-Agent Task Spirit was built for this problem: tasks, execution profiles, and status live in the project working directory, while a Git remote acts as the communication backbone. The current AI agent picks up tasks in sequence. No matter whether a task runs on my home or work computer, I can use the same queue to inspect progress, pause, or resume it.
+Agent Task Sprite was built for this problem: tasks, execution profiles, and status live in the project working directory, while a Git remote acts as the communication backbone. The current AI agent picks up tasks in sequence. No matter whether a task runs on my home or work computer, I can use the same queue to inspect progress, pause, or resume it.
 
 ## Quick Start
 

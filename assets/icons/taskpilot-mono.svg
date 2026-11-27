@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">TaskPilot 单色符号</title>
+  <desc id="desc">仅使用深墨蓝线条与色块的单色任务精灵。</desc>
+  <g fill="none" stroke="#0f172a" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M169 177c18 10 23 26 38 34s17 11 19 11" stroke-width="9"/>
+    <circle cx="174" cy="185" r="5" fill="#0f172a" stroke-width="2"/>
+    <circle cx="204" cy="210" r="5" fill="#0f172a" stroke-width="2"/>
+    <circle cx="226" cy="222" r="4" fill="#0f172a" stroke-width="2"/>
+    <path d="M34 91 76 45l32 26-14 39Z" fill="#0f172a" stroke-width="4"/>
+    <path d="M76 68h84a25 25 0 0 1 25 25v84a25 25 0 0 1-25 25H76a25 25 0 0 1-25-25V93a25 25 0 0 1 25-25Z" stroke-width="11"/>
+    <path d="m98 128 18 18 41-45" stroke-width="14"/>
+  </g>
+</svg>

@@ -14,7 +14,19 @@
   <rect width="1280" height="720" fill="url(#bg)"/>
   <circle cx="1120" cy="90" r="180" fill="#14b8a6" opacity="0.16"/>
   <circle cx="120" cy="650" r="220" fill="#38bdf8" opacity="0.12"/>
-  <text x="80" y="105" fill="#99f6e4" font-family="Arial, sans-serif" font-size="28" font-weight="700">TASKPILOT</text>
+  <g transform="translate(80 55) scale(0.22)" aria-hidden="true">
+    <path d="M169 177c18 10 23 26 38 34s17 11 19 11" fill="none" stroke="#5eead4" stroke-width="9" stroke-linecap="round"/>
+    <circle cx="174" cy="185" r="7" fill="#f8fafc"/>
+    <circle cx="204" cy="210" r="7" fill="#f8fafc"/>
+    <circle cx="226" cy="222" r="6" fill="#5eead4"/>
+    <path d="M34 91 76 45l32 26-14 39Z" fill="#5eead4"/>
+    <path d="m51 89 21-14 14 6 13-13" fill="none" stroke="#0f766e" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="m164 66 42 14-23 30-27-24Z" fill="#2dd4bf"/>
+    <rect x="76" y="68" width="108" height="134" rx="25" fill="#f8fafc"/>
+    <path d="M92 87h31" fill="none" stroke="#cbd5e1" stroke-width="7" stroke-linecap="round"/>
+    <path d="m98 128 18 18 41-45" fill="none" stroke="#f59e0b" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="150" y="92" fill="#99f6e4" font-family="Arial, sans-serif" font-size="28" font-weight="700">TASKPILOT</text>
   <text x="80" y="165" fill="#f8fafc" font-family="Arial, sans-serif" font-size="52" font-weight="700">让任务在当前对话中有序推进</text>
   <text x="80" y="215" fill="#cbd5e1" font-family="Arial, sans-serif" font-size="26">任务队列 → Agent 实施 → Git 同步，无需独立后台进程。</text>
 

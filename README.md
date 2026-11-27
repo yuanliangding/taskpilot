@@ -4,7 +4,7 @@
 
 TaskPilot 把任务清单接入当前 Qoder / Cursor 对话：你按顺序写任务，Agent 逐个领取、实施、验证并同步状态。它**不启动后台 Agent，也不需要常驻进程**；关闭 IDE 后循环停止，下次调用从已保存的状态继续。
 
-<img src="assets/logo.svg" alt="TaskPilot Agent任务精灵标志" width="96" />
+<img src="assets/logo.svg" alt="TaskPilot Agent任务精灵：带路由翼与接力尾迹的任务卡标志" width="96" />
 
 ## 适用场景
 

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">TaskPilot 页签图标</title>
+  <desc id="desc">为 16 至 32 像素尺寸简化的接力翼任务精灵。</desc>
+  <rect width="64" height="64" rx="16" fill="#115e59"/>
+  <path d="M42 44c6 3 7 8 12 10" fill="none" stroke="#5eead4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="46" cy="47" r="2.4" fill="#f8fafc"/>
+  <circle cx="55" cy="54" r="2.2" fill="#5eead4"/>
+  <path d="M8 23 19 11l8 7-4 10Z" fill="#5eead4"/>
+  <path d="m13 22 5-4 4 2 3-3" fill="none" stroke="#0f766e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m41 16 10 4-6 7-6-6Z" fill="#2dd4bf"/>
+  <rect x="18" y="16" width="27" height="34" rx="7" fill="#f8fafc"/>
+  <path d="M23 21h8" fill="none" stroke="#cbd5e1" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="m25 31 4.5 4.5L40 25" fill="none" stroke="#f59e0b" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
