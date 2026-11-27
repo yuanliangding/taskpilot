@@ -23,7 +23,7 @@ TaskPilot 把“任务清单”接入当前 Qoder / Cursor 对话：你按顺序
 
 ## 大概原理
 
-TaskPilot 核心只做四件事：读取任务、过滤路由、发布状态、同步 Git。真正的代码修改和项目验证由当前 IDE Agent 完成。
+TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状态、同步 Git。真正的代码修改和项目验证由当前 IDE Agent 完成。
 
 ![Agent任务精灵工作原理](assets/architecture.svg)
 
@@ -191,9 +191,9 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 
 停止后使用 `/taskpilot start` 或 `/taskpilot resume` 即可继续。
 
-### 直接使用核心
+### 直接使用精灵核心
 
-如果不通过 slash 命令，也可以直接运行核心：
+如果不通过 slash 命令，也可以直接运行精灵核心：
 
 ```bash
 python3 /path/to/taskpilot/scripts/task_runner.py status
@@ -218,7 +218,7 @@ TaskPilot 不直接相信“我看到任务还没人做”，而是用两次可�
 1. **登记**：发现首个合格任务后，写入本人的 `已就绪` 记录并推送。
 2. **确认**：重新同步远端，确认该任务只有自己这一条有效登记。
 3. **认领**：改为 `进行中` 并再次推送。
-4. **实施**：只有第二次推送成功，核心才返回 `claimed`，Agent 才能修改业务文件。
+4. **实施**：只有第二次推送成功，精灵核心才返回 `claimed`，Agent 才能修改业务文件。
 5. **完成**：校验任务描述、执行者和业务提交后，写入 `已完成` 并推送。
 
 状态发布使用 Git compare-and-swap：如果远端在期间前进，旧状态提交会被拒绝，工具重新读取远端后再决策。多个工具同时登记时，按工具编号字典序确定唯一获胜者，其余工具撤回自己的登记。
@@ -270,7 +270,7 @@ windows = [
 
 ## 失败、重试与安全边界
 
-任务实施失败或遇到 `task.changed`、`routing.changed` 等异常时，工作流不会直接停止。它会先同步并核对任务准绳：现有提交仍有效时继续完成任务；无法安全完成时执行核心 `release TASK-0001`，把任务恢复为待执行，让当前或其他 Agent 继续推进。未提交现场会保留，不会被自动回滚。
+任务实施失败或遇到 `task.changed`、`routing.changed` 等异常时，工作流不会直接停止。它会先同步并核对任务准绳：现有提交仍有效时继续完成任务；无法安全完成时执行精灵核心 `release TASK-0001`，把任务恢复为待执行，让当前或其他 Agent 继续推进。未提交现场会保留，不会被自动回滚。
 
 已标记为失败的任务可显式重试：
 
@@ -310,4 +310,4 @@ TaskPilot 不会：
 
 **支持哪些宿主？**
 
-当前支持 Qoder 和 Cursor，二者共享同一套 Python 核心。
+当前支持 Qoder 和 Cursor，二者共享同一套 Python 精灵核心。

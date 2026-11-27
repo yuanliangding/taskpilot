@@ -75,7 +75,7 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
     if not skill.startswith("---\n") or "\nname: taskpilot\n" not in skill:
         raise InstallError("Skill frontmatter 无效")
     if "TrustedPDE" in (root / "scripts/task_runner.py").read_text(encoding="utf-8"):
-        raise InstallError("核心不得依赖具体项目")
+        raise InstallError("精灵核心不得依赖具体项目")
     return {"name": PLUGIN_NAME, "version": PLUGIN_VERSION, "source_hash": digest(root / "scripts/task_runner.py")}
 
 
@@ -152,7 +152,7 @@ def cursor_wrapper(core: Path) -> str:
     interpreter = Path(sys.executable).resolve()
     return (
         "---\ndescription: 启动、查看或控制 TaskPilot 任务队列\n---\n\n"
-        "使用 TaskPilot Skill，通过以下核心执行用户请求：\n\n"
+        "使用 TaskPilot Skill，通过以下精灵核心执行用户请求：\n\n"
         f"`TASKPILOT_HOST=cursor \"{interpreter}\" \"{core}\" <命令> --repo <项目根>`\n\n"
         "保留调用方已设置的 TASKPILOT_PROFILE；无参数或 start 时未初始化会自动创建并提交推送，然后激活并循环执行，status 只读查看，stop 发布停止信号并在空闲时停用，resume 清除停止信号后继续，retry TASK 重试。\n"
     )

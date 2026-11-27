@@ -6,10 +6,10 @@ TaskPilot 是独立 Git 仓库。复制或 clone 整个仓库即可带走 TaskPi
 
 ## 独立性
 
-- 核心只依赖 Python 3.11+ 标准库。
+- 精灵核心只依赖 Python 3.11+ 标准库。
 - 不读取任何业务项目的 `backend/`、`frontend/`、数据库、`.env` 或门禁。
 - 项目实例住在目标仓库自己的 `.taskpilot.toml`、任务与状态文件，以及可选的 `agents.toml`、`routing.toml`；新项目默认使用根目录 `taskpilot/`。
-- Qoder/Cursor 适配共享同一核心、Skill、命令和模板。
+- Qoder/Cursor 适配共享同一精灵核心、Skill、命令和模板。
 
 ## 抽取步骤
 
@@ -20,7 +20,7 @@ TaskPilot 是独立 Git 仓库。复制或 clone 整个仓库即可带走 TaskPi
 5. 使用临时 HOME 验证 Cursor 安装与卸载；使用临时目录验证 Qoder local scope 安装与卸载。
 6. 确认卸载只删除安装回执匹配的文件，然后发布或投入使用。
 
-不要只复制 `SKILL.md`；核心、模板、双宿主清单和安装脚本都是插件的组成部分。
+不要只复制 `SKILL.md`；精灵核心、模板、双宿主清单和安装脚本都是插件的组成部分。
 
 ## 旧任务状态兼容
 

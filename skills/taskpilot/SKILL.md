@@ -8,7 +8,7 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 # TaskPilot 任务执行工作流
 
-## 定位核心
+## 定位精灵核心
 
 优先使用 PATH 中的 `taskpilot`；不可用时用 Python 运行本 Skill 所在插件根目录的 `scripts/task_runner.py`。插件根目录是 `skills/taskpilot/` 的上两级。所有命令在目标项目根目录执行，可追加 `--repo <项目根>`。
 
@@ -31,7 +31,7 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 ## 循环
 
 1. 执行 `claim`，读取单行 `key=value` 输出。
-2. `claimed`：核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。
+2. `claimed`：精灵核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。
 3. 精确暂存本任务文件，业务提交必须包含 `Taskpilot-Task: <任务ID>`；受管 Hook 负责推送和拉取。
 4. 执行 `complete <任务ID> --note <验证说明>`，随后继续 `claim`。
 5. `idle`：后台执行 `wait --minutes 10` 并轮询；期间不持续调用模型。若输出含 `next_retry_after`，按该秒数等待；返回 `idle` 后重新 `claim`。
@@ -42,7 +42,7 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 ## 安全约束
 
 - 不启动第二个 Agent、daemon 或独立 Qoder/Cursor 进程。
-- 不绕过核心直接编辑状态文件；任务散列码或路由不匹配时，按上述恢复流程完成或释放任务，不得让任务永久锁死。
+- 不绕过精灵核心直接编辑状态文件；任务散列码或路由不匹配时，按上述恢复流程完成或释放任务，不得让任务永久锁死。
 - 不绕过 `taskpilot/agents.toml` 的硬约束抢任务；模型和能力由项目配置声明，不猜测当前宿主能力。
 - 不使用 `git add -A`，不 stash、restore、clean、强推或自动解决冲突。
 - 不伪造门禁结果；验证以目标项目规则和真实命令输出为准。

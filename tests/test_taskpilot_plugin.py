@@ -374,6 +374,14 @@ class TestPackaging:
         ):
             assert (SOURCE / relative).stat().st_mode & stat.S_IXUSR, relative
 
+    def test_chinese_copy_uses_spirit_core_name(self) -> None:
+        for relative in (
+            "README.md", "MIGRATION.md", "CHANGELOG.md", "commands/taskpilot.md",
+            "skills/taskpilot/SKILL.md", "templates/status.md", "scripts/_plugin_common.py",
+        ):
+            text = (SOURCE / relative).read_text(encoding="utf-8")
+            assert "核心" not in text.replace("精灵核心", ""), relative
+
     def test_skill_and_launcher_contract(self) -> None:
         command = (SOURCE / "commands/taskpilot.md").read_text(encoding="utf-8")
         assert "TASKPILOT_HOST=qoder" in command
