@@ -61,7 +61,7 @@ taskpilot/
 ├── .cursor-plugin/plugin.json
 ├── README.md / MIGRATION.md / CHANGELOG.md / LICENSE
 ├── install.sh
-├── assets/logo.svg
+├── assets/{logo,showcase}.svg
 ├── bin/taskpilot
 ├── commands/taskpilot.md
 ├── skills/taskpilot/SKILL.md
