@@ -557,6 +557,9 @@ class TestRoutingLifecycle:
         ))
         assert (tmp_path / "docs/queue/agents.toml").is_file()
         assert (tmp_path / "docs/queue/routing.toml").is_file()
+        assert (tmp_path / "docs/queue/README.md").is_file()
+        assert (tmp_path / "docs/queue/AGENTS.md").is_file()
+        assert (tmp_path / core.LEGACY_CONFIG_NAME).is_file()
         config = core.Config.load(tmp_path)
         assert config.agents == tmp_path / "docs/queue/agents.toml"
         ignored = tmp_path / "ignored"

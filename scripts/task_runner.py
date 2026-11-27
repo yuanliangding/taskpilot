@@ -37,7 +37,9 @@ from task_routing import (  # noqa: E402
     route_digest,
 )
 
-CONFIG_NAME = ".taskpilot.toml"
+CONFIG_NAME = "config.toml"
+LEGACY_CONFIG_NAME = ".taskpilot.toml"
+DEFAULT_CONFIG = f"taskpilot/{CONFIG_NAME}"
 DEFAULT_TASKS = "taskpilot/tasks.md"
 DEFAULT_STATUS = "taskpilot/status.md"
 DEFAULT_TASK_DETAIL = "tasks/TASK-0001.md"
@@ -73,6 +75,7 @@ class _StopRequested(Exception):
 @dataclass(frozen=True)
 class Config:
     root: Path
+    config_path: Path
     tasks: Path
     status: Path
     agents: Path
@@ -83,11 +86,15 @@ class Config:
 
     @classmethod
     def load(cls, root: Path) -> Config:
-        path = root / CONFIG_NAME
+        path = root / DEFAULT_CONFIG
+        if not path.is_file():
+            path = root / LEGACY_CONFIG_NAME
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
-            raise TaskPilotError("config.missing", f"缺少配置：{CONFIG_NAME}") from exc
+            raise TaskPilotError(
+                "config.missing", f"缺少配置：{DEFAULT_CONFIG}（兼容旧配置 {LEGACY_CONFIG_NAME}）"
+            ) from exc
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise TaskPilotError("config.invalid", f"配置无法读取：{exc}") from exc
         if data.get("version") != 1:
@@ -115,14 +122,19 @@ class Config:
         for key in ("require_clean_worktree", "require_task_commit"):
             if policy.get(key) is not True:
                 raise TaskPilotError("config.policy", f"{key} 必须为 true")
-        return cls(root, tasks, status, agents, routing, remote, idle, poll)
+        return cls(root, path, tasks, status, agents, routing, remote, idle, poll)
 
 
 def _require_trackable(config: Config, git: Git) -> None:
-    paths = [config.tasks, config.status, *_task_detail_files(config.tasks)]
+    paths = [config.config_path, config.tasks, config.status, *_task_detail_files(config.tasks)]
     if config.agents.exists() or config.routing.exists():
         paths.extend((config.agents, config.routing))
-    git.require_trackable(config.root / CONFIG_NAME, *paths)
+    if config.tasks.parent != config.root:
+        for name in ("README.md", "AGENTS.md"):
+            path = config.tasks.parent / name
+            if path.exists():
+                paths.append(path)
+    git.require_trackable(*paths)
 
 
 @dataclass(frozen=True)
@@ -644,19 +656,43 @@ def state_dir(root: Path, git: Git) -> Path:
     return value if value.is_absolute() else root / value
 
 
+def _path_crosses_symlink(path: Path, boundary: Path) -> bool:
+    current = path
+    while True:
+        if current.is_symlink():
+            return True
+        if current == boundary:
+            return False
+        if current.parent == current:
+            return True
+        current = current.parent
+
+
+def _remove_empty_state_dir(directory: Path) -> None:
+    try:
+        directory.rmdir()
+    except OSError:
+        pass
+
+
 def executor_id() -> str:
     return f"agent@{socket.gethostname()}:{uuid.uuid4()}"
 
 
-def load_session(directory: Path) -> dict[str, Any]:
+def load_session(directory: Path, *, require_active: bool = True) -> dict[str, Any]:
     try:
         data = json.loads((directory / "session.json").read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise TaskPilotError("session.inactive", "TaskPilot 尚未激活") from exc
     except (OSError, json.JSONDecodeError) as exc:
         raise TaskPilotError("session.invalid", "会话状态损坏，请人工检查", 3) from exc
-    if not isinstance(data, dict) or data.get("active") is not True:
-        raise TaskPilotError("session.inactive", "TaskPilot 尚未激活")
+    if not isinstance(data, dict):
+        raise TaskPilotError("session.invalid", "会话状态损坏，请人工检查", 3)
+    if require_active:
+        if data.get("active") is not True:
+            raise TaskPilotError("session.inactive", "TaskPilot 尚未激活")
+    elif type(data.get("active")) is not bool:
+        raise TaskPilotError("session.invalid", "会话状态损坏，请人工检查", 3)
     return data
 
 
@@ -722,6 +758,47 @@ def remove_hook(root: Path, git: Git, directory: Path) -> None:
     (directory / "hook.sha256").unlink(missing_ok=True)
 
 
+def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
+    """Remove only inactive, TaskPilot-managed Git runtime files."""
+    root = repository(Path(args.repo).resolve() if args.repo else None)
+    git = Git(root)
+    git_dir = Path(git.run("rev-parse", "--absolute-git-dir"))
+    common_dir = Path(git.run("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    directory = state_dir(root, git)
+    hook = hook_path(root, git)
+    lock = directory / "runner.lock"
+    managed = [directory / name for name in ("hook.sha256", "runner.lock", "session.json")]
+    temporary = sorted(directory.glob("state-index-*")) if directory.is_dir() else []
+    if (
+        _path_crosses_symlink(directory, git_dir)
+        or _path_crosses_symlink(hook, common_dir)
+        or any(path.is_symlink() for path in [*managed, *temporary])
+    ):
+        return {"result": "preserved", "reason": "runtime.symlink"}
+    if lock.exists() or (directory / "session.json").exists():
+        try:
+            session = load_session(directory, require_active=False)
+        except TaskPilotError:
+            return {"result": "preserved", "reason": "session.unknown"}
+        if session["active"]:
+            return {"result": "preserved", "reason": "session.active"}
+    if hook.exists():
+        if not managed_hook_matches(hook, directory):
+            return {"result": "preserved", "reason": "hook.modified"}
+    if args.dry_run:
+        return {"result": "dry-run"}
+    removed = False
+    if hook.exists():
+        hook.unlink()
+        removed = True
+    for path in [*managed, *temporary]:
+        if path.is_file():
+            path.unlink()
+            removed = True
+    _remove_empty_state_dir(directory)
+    return {"result": "cleaned" if removed else "not-found"}
+
+
 def _rows_for(tasks: list[Task], statuses: list[Status]) -> list[Status]:
     task_ids = {task.task_id for task in tasks}
     unknown = {row.task_id for row in statuses} - task_ids
@@ -775,18 +852,13 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     agents = _inside(root, getattr(args, "agents", str(sidecar / "agents.toml")), "agents")
     routing = _inside(root, getattr(args, "routing", str(sidecar / "routing.toml")), "routing")
     detail = _inside(tasks.parent, DEFAULT_TASK_DETAIL, "task_detail")
-    targets = [root / CONFIG_NAME, tasks, status, agents, routing, detail]
-    git.require_trackable(*targets)
-    if len(set(targets)) != len(targets):
-        raise TaskPilotError("init.paths", "初始文件路径必须互不相同")
-    for path in targets:
-        if path.exists() or path.is_symlink():
-            raise TaskPilotError("init.exists", f"拒绝覆盖已有文件：{path.relative_to(root)}")
+    sidecar_path = Path(DEFAULT_TASKS).parent
+    config_path = root / DEFAULT_CONFIG if sidecar == sidecar_path else root / LEGACY_CONFIG_NAME
+    alternate = root / (LEGACY_CONFIG_NAME if config_path == root / DEFAULT_CONFIG else DEFAULT_CONFIG)
+    if alternate.exists() or alternate.is_symlink():
+        raise TaskPilotError("init.exists", f"拒绝覆盖已有配置：{alternate.relative_to(root)}")
     template = Path(__file__).resolve().parents[1] / "templates"
-    config_text = (template / "taskpilot.toml").read_text(encoding="utf-8")
-    config_text = config_text.replace(json.dumps(DEFAULT_TASKS), json.dumps(args.tasks, ensure_ascii=False))
-    config_text = config_text.replace(json.dumps(DEFAULT_STATUS), json.dumps(args.status, ensure_ascii=False))
-    atomic_write(targets[0], config_text)
+    targets = [config_path, tasks, status, agents, routing, detail]
     contents = [
         (template / "tasks.md").read_text(encoding="utf-8"),
         (template / "status.md").read_text(encoding="utf-8"),
@@ -794,9 +866,25 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
         (template / "routing.toml").read_text(encoding="utf-8"),
         (template / "task_detail.md").read_text(encoding="utf-8"),
     ]
+    if tasks.parent != root:
+        targets.extend((tasks.parent / "README.md", tasks.parent / "AGENTS.md"))
+        contents.extend((
+            (template / "workspace_README.md").read_text(encoding="utf-8"),
+            (template / "workspace_AGENTS.md").read_text(encoding="utf-8"),
+        ))
+    git.require_trackable(*targets)
+    if len(set(targets)) != len(targets):
+        raise TaskPilotError("init.paths", "初始文件路径必须互不相同")
+    for path in targets:
+        if path.exists() or path.is_symlink():
+            raise TaskPilotError("init.exists", f"拒绝覆盖已有文件：{path.relative_to(root)}")
+    config_text = (template / "taskpilot.toml").read_text(encoding="utf-8")
+    config_text = config_text.replace(json.dumps(DEFAULT_TASKS), json.dumps(args.tasks, ensure_ascii=False))
+    config_text = config_text.replace(json.dumps(DEFAULT_STATUS), json.dumps(args.status, ensure_ascii=False))
+    atomic_write(targets[0], config_text)
     for path, content in zip(targets[1:], contents, strict=True):
         atomic_write(path, content)
-    result = {"result": "initialized", "config": CONFIG_NAME}
+    result = {"result": "initialized", "config": config_path.relative_to(root).as_posix()}
     if commit:
         relative = [path.relative_to(root).as_posix() for path in targets]
         try:
@@ -966,10 +1054,9 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
             raise TaskPilotError("task.contended", "撤回登记时远端持续更新，请重试", 4)
     git.require_clean()
     remove_hook(root, git, directory)
-    session = load_session(directory)
-    session["active"] = False
-    save_session(directory, session)
     (directory / "runner.lock").unlink(missing_ok=True)
+    (directory / "session.json").unlink(missing_ok=True)
+    _remove_empty_state_dir(directory)
     return {"result": "inactive"}
 
 
@@ -1376,11 +1463,13 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="taskpilot", description="宿主中立的 Vibe Coding 任务队列")
     sub = result.add_subparsers(dest="command", required=True)
     for name in (
-        "init", "status", "activate", "deactivate", "stop", "resume", "claim",
+        "init", "status", "activate", "deactivate", "cleanup", "stop", "resume", "claim",
         "complete", "fail", "release", "retry", "wait",
     ):
         command = sub.add_parser(name)
         command.add_argument("--repo", help="Git 仓库根；默认当前目录")
+        if name == "cleanup":
+            command.add_argument("--dry-run", action="store_true")
         if name == "init":
             command.add_argument("--tasks", default=DEFAULT_TASKS)
             command.add_argument("--status", default=DEFAULT_STATUS)
@@ -1402,7 +1491,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     handlers = {
         "init": init_project, "status": status_project, "activate": activate,
-        "deactivate": deactivate, "stop": stop_project, "resume": resume_project,
+        "deactivate": deactivate, "cleanup": cleanup_project,
+        "stop": stop_project, "resume": resume_project,
         "claim": claim, "complete": complete,
         "fail": fail, "release": release, "retry": retry, "wait": wait_for_tasks,
     }

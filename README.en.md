@@ -36,6 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/instal
 
 After installation, run `/plugins reload` or restart the Qoder CLI. In Cursor, run `Developer: Reload Window` or restart the application. See the [guide](GUIDE.en.md#installation-upgrade-and-uninstall) for upgrade, uninstall, and source installation options.
 
+Qoder uses `project` scope by default, so TaskPilot is visible only in the current project. Explicitly adding `--scope user` installs it globally and makes it visible in every project; this is usually unnecessary. Installing the plugin does not initialize a project or write a task queue into any other project.
+
 ### 2. Start the Queue
 
 Run the following in a Qoder or Cursor conversation:
@@ -75,11 +77,17 @@ For a complex task, write the full description in a standalone file and keep onl
 
 ## Where the Data Lives
 
+- `taskpilot/config.toml`: project configuration; legacy root-level `.taskpilot.toml` files remain readable.
 - `taskpilot/tasks.md`: the immutable task list maintained by you.
 - `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
 - `taskpilot/status.md`: status and execution records maintained by TaskPilot.
 - `taskpilot/agents.toml`: tools, models, capabilities, and off-peak time windows.
 - `taskpilot/routing.toml`: hard constraints for each task.
+- `taskpilot/README.md` and `taskpilot/AGENTS.md`: workspace purpose, commit requirements, and AI-tool boundaries.
+
+`taskpilot/` is dedicated to TaskPilot. It is not a directory for business documentation, system design, or source code. Commit and push the entire directory with the project; do not add it to `.gitignore`. This lets computers and agents collaborate through the same remote queue. Other AI tools should read its `AGENTS.md`, `tasks.md`, and `status.md` before starting work.
+
+Session locks, temporary indexes, and hook hashes live in `.git/taskpilot/`. They are local-only and must not be committed. Uninstall preserves the project workspace and removes only local runtime files verified as TaskPilot-managed and inactive. Active sessions or manually modified hooks are preserved and reported.
 
 ## Learn More
 

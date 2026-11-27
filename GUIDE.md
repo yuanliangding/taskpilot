@@ -12,13 +12,25 @@ TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状�
 
 项目中的工作目录默认包含：
 
+- `taskpilot/config.toml`：项目配置；兼容旧项目根目录的 `.taskpilot.toml`。
 - `taskpilot/tasks.md`：你维护的不可变任务清单。
 - `taskpilot/tasks/`：复杂任务的独立说明文件；初始化时包含一个问候 Demo。
 - `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。
 - `taskpilot/agents.toml`：工具、模型、能力与错峰时间窗口。
 - `taskpilot/routing.toml`：每个任务的硬约束。
+- `taskpilot/README.md` 与 `taskpilot/AGENTS.md`：用途、提交方式与 AI 工具边界。
 
 任务按文件顺序推进。精灵核心先登记候选执行者，再确认唯一执行权，最后把任务交给当前 Agent。状态通过 Git 远端同步，因此不同电脑和工具可以共享同一队列。
+
+### 工作目录边界与协作
+
+`taskpilot/` 只供 TaskPilot 使用，不是业务文档、系统设计、源代码或临时草稿目录。实施任务时，业务改动必须写入项目对应的正式目录。
+
+- 初始化会生成 `README.md` 和 `AGENTS.md`。其他 AI 工具在撰写文档、设计或代码前，应先阅读它们以及 `tasks.md`、`status.md`，避免忽略已登记或进行中的任务。
+- 请将整个工作目录随项目提交并推送，不要加入 `.gitignore`。这是不同地点的 Agent 共享同一队列的前提。
+- 不得手工编辑 `status.md`，不得绕过领取握手或路由约束，也不得把业务文件放入工作目录。
+- `.git/taskpilot/` 保存会话锁、临时索引和 Hook 散列，仅存在本地，不会提交。
+- 自定义 `--tasks` 目录时，配置仍放在仓库根目录 `.taskpilot.toml`，以便精灵核心发现自定义工作目录；默认 `taskpilot/` 则使用 `taskpilot/config.toml`。
 
 ## 安装、升级与卸载
 
@@ -43,13 +55,18 @@ curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/instal
 
 脚本会自动探测宿主：
 
-- Qoder：默认安装到 `user` 作用域。
-- Cursor：安装到本地插件目录 `~/.cursor/plugins/local/taskpilot/`。
+- Qoder：默认安装到 `project` 作用域，只对当前项目可见。
+- Cursor：安装到本地插件目录 `~/.cursor/plugins/local/taskpilot/`；插件文件在用户目录，但任务数据仍只属于当前项目。
+
+Qoder 的 `user` 作用域是全局的，显式指定后所有项目都会看到 TaskPilot。安装、升级和卸载只操作宿主插件，不会自动初始化项目，也不会把项目任务数据复制到其他项目。
 
 也可以显式指定：
 
 ```bash
-# Qoder
+# Qoder，默认 project
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder
+
+# Qoder，仅在确实需要全局可见时使用
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope user
 
 # Cursor
@@ -86,8 +103,8 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 显式指定宿主和作用域：
 
 ```bash
-# Qoder，需与安装时一致
-curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope user --uninstall
+# Qoder，默认 project；若安装时显式用了 user，这里也改为 --scope user
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --uninstall
 
 # Cursor
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor --uninstall
@@ -96,23 +113,30 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --uninstall --dry-run
 ```
 
-卸载**不会删除**项目中的 `.taskpilot.toml` 和 `taskpilot/` 文件。重复卸载会报告 `not-installed`。Cursor 安装文件被手改或回执异常时，卸载会拒绝删除，请先人工核对。
+卸载**不会删除**项目中的 `taskpilot/` 工作目录。对于当前项目，它还会删除未活动且散列校验通过的受管 Hook、会话锁、会话文件和临时索引；活动会话、无法识别的会话、被手改的 Hook 或符号链接会保留并提示。重复卸载会报告 `not-installed`。Cursor 安装文件被手改或回执异常时会拒绝删除；若安装文件已手动删除但回执仍有效，则会清理剩余回执和空目录。
+
+也可单独预览或清理项目运行态，而不卸载插件：
+
+```bash
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+```
 
 ### 从源码手动安装 / 卸载
 
 ```bash
 # 安装
-python3 /path/to/taskpilot/scripts/install.py --host qoder --scope user --repo /path/to/project
+python3 /path/to/taskpilot/scripts/install.py --host qoder --repo /path/to/project
 python3 /path/to/taskpilot/scripts/install.py --host cursor --scope local --repo /path/to/project
 
 # 卸载
-python3 /path/to/taskpilot/scripts/uninstall.py --host qoder --scope user --repo /path/to/project
+python3 /path/to/taskpilot/scripts/uninstall.py --host qoder --repo /path/to/project
 python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --repo /path/to/project
 ```
 
 ## 第一次使用
 
-启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `.taskpilot.toml` 中配置的 remote。
+启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `taskpilot/config.toml`（或旧 `.taskpilot.toml`）中配置的 remote。
 
 ### 自动初始化
 
@@ -128,7 +152,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml`、`taskpilot/routing.toml` 和 `taskpilot/tasks/TASK-0001.md`，并自动提交推送。新项目的任务表格会预置一条引用独立说明文件的问候示例任务，无需修改任何文件。
+会创建 `taskpilot/config.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml`、`taskpilot/routing.toml`、`taskpilot/README.md`、`taskpilot/AGENTS.md` 和 `taskpilot/tasks/TASK-0001.md`，并自动提交推送。新项目的任务表格会预置一条引用独立说明文件的问候示例任务，无需修改任何文件。
 
 只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
 
@@ -193,6 +217,8 @@ python3 /path/to/taskpilot/scripts/task_runner.py claim
 python3 /path/to/taskpilot/scripts/task_runner.py stop
 python3 /path/to/taskpilot/scripts/task_runner.py resume
 python3 /path/to/taskpilot/scripts/task_runner.py deactivate
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup
 ```
 
 `stop` / `resume` 通过 Git 空提交发布精确控制信号；当前工作区有未提交改动时也不会覆盖或清理现场。
@@ -284,9 +310,13 @@ TaskPilot 不会：
 
 不会。停止只阻止开始新任务，当前任务仍可完成或失败。
 
+**为什么另一个项目也看到了 TaskPilot？**
+
+检查安装时是否显式使用了 Qoder `--scope user`。该作用域是全局的；默认 `project` 只影响当前项目。新版安装器检测到旧 `user` 安装时会明确警告，但不会自动删除全局插件。可用 `--scope user --uninstall` 卸载旧全局安装，再用默认命令重新安装。
+
 **卸载会丢任务吗？**
 
-不会。卸载只移除宿主插件文件，项目中的 `.taskpilot.toml` 和 `taskpilot/` 会保留。
+不会。项目中的 `taskpilot/` 会保留；卸载只额外清理当前项目未活动的受管运行态。
 
 **为什么重复安装没有覆盖？**
 

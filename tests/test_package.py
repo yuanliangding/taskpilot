@@ -63,6 +63,8 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
         assert "templates/agents.toml" in names
         assert "templates/routing.toml" in names
         assert "templates/task_detail.md" in names
+        assert "templates/workspace_README.md" in names
+        assert "templates/workspace_AGENTS.md" in names
         assert "assets/architecture.svg" in names
         assert "assets/handshake.svg" in names
         assert "README.en.md" in names

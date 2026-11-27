@@ -72,6 +72,7 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         "scripts/_plugin_common.py", "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
         "templates/task_detail.md", "templates/agents.toml", "templates/routing.toml",
+        "templates/workspace_README.md", "templates/workspace_AGENTS.md",
         "README.md", "README.en.md", "GUIDE.md", "GUIDE.en.md",
         ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
@@ -215,19 +216,36 @@ def _validate_cursor_receipt(
         raise InstallError("Cursor 命令包装路径与回执不匹配，拒绝删除")
 
 
-def _cursor_files_match(receipt: dict[str, Any], target: Path, wrapper: Path) -> bool:
+def _cursor_target_matches(receipt: dict[str, Any], target: Path) -> bool:
     return (
         tree_hashes(target) == receipt["files"]
-        and digest(wrapper) == receipt["wrapper_hash"]
         and digest(target / "scripts/task_runner.py") == receipt["source_hash"]
         and receipt["files"].get("scripts/task_runner.py") == receipt["source_hash"]
     )
 
 
+def _cursor_wrapper_matches(receipt: dict[str, Any], wrapper: Path) -> bool:
+    return digest(wrapper) == receipt["wrapper_hash"]
+
+
+def _cursor_files_match(receipt: dict[str, Any], target: Path, wrapper: Path) -> bool:
+    return _cursor_target_matches(receipt, target) and _cursor_wrapper_matches(receipt, wrapper)
+
+
+def _remove_empty_directory(path: Path) -> None:
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+
+
 def _remove_cursor_installation(target: Path, wrapper: Path, receipt_file: Path) -> None:
-    shutil.rmtree(target)
-    wrapper.unlink()
-    receipt_file.unlink()
+    if target.exists():
+        shutil.rmtree(target)
+    wrapper.unlink(missing_ok=True)
+    receipt_file.unlink(missing_ok=True)
+    for path in (receipt_file.parent, target.parent, target.parent.parent, wrapper.parent):
+        _remove_empty_directory(path)
 
 
 def install_cursor(root: Path, dry_run: bool, upgrade: bool = False) -> dict[str, Any]:
@@ -295,12 +313,12 @@ def uninstall_cursor(dry_run: bool) -> dict[str, Any]:
         return {"result": "not-installed", "host": "cursor"}
     receipt = load_cursor_receipt(receipt_file)
     _validate_cursor_receipt(receipt, target, wrapper, expected_version=None)
-    if target.is_symlink() or not target.is_dir():
-        raise InstallError("Cursor 插件目录已被修改，拒绝删除；请人工检查")
-    if wrapper.is_symlink() or not wrapper.is_file():
-        raise InstallError("Cursor 命令包装已被修改，拒绝删除；请人工检查")
-    if not _cursor_files_match(receipt, target, wrapper):
-        raise InstallError("Cursor 安装文件已被修改，拒绝删除；请人工检查")
+    if target.exists() or target.is_symlink():
+        if target.is_symlink() or not target.is_dir() or not _cursor_target_matches(receipt, target):
+            raise InstallError("Cursor 插件目录已被修改，拒绝删除；请人工检查")
+    if wrapper.exists() or wrapper.is_symlink():
+        if wrapper.is_symlink() or not wrapper.is_file() or not _cursor_wrapper_matches(receipt, wrapper):
+            raise InstallError("Cursor 命令包装已被修改，拒绝删除；请人工检查")
     if dry_run:
         return {"result": "dry-run", "host": "cursor", "target": str(target)}
     _remove_cursor_installation(target, wrapper, receipt_file)

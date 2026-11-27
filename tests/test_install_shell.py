@@ -117,6 +117,8 @@ def test_help_and_version() -> None:
     help_result = subprocess.run(["bash", str(INSTALLER), "--help"], capture_output=True, text=True)
     version_result = subprocess.run(["bash", str(INSTALLER), "--version"], capture_output=True, text=True)
     assert help_result.returncode == 0 and "--host" in help_result.stdout
+    assert "default: project" in help_result.stdout
+    assert "user is global" in help_result.stdout
     assert "--uninstall" in help_result.stdout
     assert version_result.returncode == 0 and "taskpilot-installer" in version_result.stdout
 
@@ -140,8 +142,31 @@ def test_qoder_auto_install_is_idempotent(installer_env) -> None:
     assert second.returncode == 0, second.stderr
     assert 'result="already-installed"' in second.stdout
     calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert sum(call[:2] == ["plugin", "install"] for call in calls) == 1
+    installs = [call for call in calls if call[:2] == ["plugin", "install"]]
+    assert len(installs) == 1
+    assert installs[0][-2:] == ["--scope", "project"]
     assert not list((tmp_path / "tmp").glob("taskpilot-install.*"))
+
+
+def test_qoder_default_install_warns_about_legacy_user_scope(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    binaries = tmp_path / "bin"
+    state = tmp_path / "qoder-state"
+    log = tmp_path / "qoder-log"
+    fake_qoder(binaries, state, log)
+    state.write_text(json.dumps(["user"]), encoding="utf-8")
+
+    result = run_installer(
+        source, tmp_path, home, repo, "--host", "qoder",
+        path=binaries, qoder_state=state, qoder_log=log,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "所有项目可见" in result.stderr
+    assert "--scope user --uninstall" in result.stderr
+    assert json.loads(state.read_text(encoding="utf-8")) == ["user", "project"]
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert not any(call[:2] == ["plugin", "uninstall"] for call in calls)
 
 
 def test_qoder_upgrade_is_forwarded(installer_env) -> None:
@@ -150,7 +175,7 @@ def test_qoder_upgrade_is_forwarded(installer_env) -> None:
     state = tmp_path / "qoder-state"
     log = tmp_path / "qoder-log"
     fake_qoder(binaries, state, log, version="0.0.9")
-    state.write_text(json.dumps(["user"]), encoding="utf-8")
+    state.write_text(json.dumps(["project"]), encoding="utf-8")
 
     result = run_installer(
         source, tmp_path, home, repo, "--host", "qoder", "--upgrade",
@@ -159,8 +184,27 @@ def test_qoder_upgrade_is_forwarded(installer_env) -> None:
 
     assert result.returncode == 0, result.stderr
     calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert ["plugin", "uninstall", "taskpilot", "--scope", "user", "--keep-data"] in calls
+    assert ["plugin", "uninstall", "taskpilot", "--scope", "project", "--keep-data"] in calls
     assert sum(call[:2] == ["plugin", "install"] for call in calls) == 1
+
+
+def test_qoder_explicit_user_scope_warns_about_global_visibility(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    binaries = tmp_path / "bin"
+    state = tmp_path / "qoder-state"
+    log = tmp_path / "qoder-log"
+    fake_qoder(binaries, state, log)
+
+    result = run_installer(
+        source, tmp_path, home, repo, "--host", "qoder", "--scope", "user",
+        path=binaries, qoder_state=state, qoder_log=log,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "global" in result.stderr and "every project" in result.stderr
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert ["plugin", "install", str(source), "--scope", "user"] not in calls
+    assert any(call[:2] == ["plugin", "install"] and call[-2:] == ["--scope", "user"] for call in calls)
 
 
 def test_qoder_uninstall_is_idempotent(installer_env) -> None:

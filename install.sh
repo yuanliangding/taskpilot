@@ -25,7 +25,7 @@ Usage:
 Options:
   --host auto|qoder|cursor  Host to install into (default: auto)
   --scope user|project|local
-                            Qoder scope (default: user); Cursor only supports local
+                            Qoder scope (default: project); user is global; Cursor only supports local
   --ref branch|tag|commit    Source ref (default: main)
   --repo PATH               Target project directory (default: current directory)
   --upgrade                 Replace a managed older installation
@@ -133,7 +133,11 @@ if [[ "$HOST" == "cursor" ]]; then
   [[ -z "$SCOPE" || "$SCOPE" == "local" ]] || fail "Cursor only supports --scope local"
   SCOPE="local"
 else
-  [[ -n "$SCOPE" ]] || SCOPE="user"
+  [[ -n "$SCOPE" ]] || SCOPE="project"
+fi
+
+if [[ "$HOST" == "qoder" && "$SCOPE" == "user" ]]; then
+  printf 'Note: Qoder user scope is global and makes TaskPilot available in every project.\n' >&2
 fi
 
 [[ -d "$REPO_PATH" ]] || fail "target repository does not exist: $REPO_PATH"

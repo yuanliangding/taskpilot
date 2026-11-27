@@ -208,12 +208,14 @@ class TestFormats:
     def test_config_rejects_escape_and_relaxed_policy(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
         template = (ROOT / "templates" / "taskpilot.toml").read_text(encoding="utf-8")
-        (tmp_path / core.CONFIG_NAME).write_text(
+        config_path = tmp_path / core.DEFAULT_CONFIG
+        config_path.parent.mkdir()
+        config_path.write_text(
             template.replace('"taskpilot/tasks.md"', '"../outside.md"'), encoding="utf-8"
         )
         with pytest.raises(core.TaskPilotError, match="仓库内"):
             core.Config.load(tmp_path)
-        (tmp_path / core.CONFIG_NAME).write_text(
+        config_path.write_text(
             template.replace("require_clean_worktree = true", "require_clean_worktree = false"),
             encoding="utf-8",
         )
@@ -234,6 +236,37 @@ class TestFormats:
         assert [(task.task_id, task.description) for task in tasks] == [
             ("TASK-0001", detail.read_text(encoding="utf-8").strip())
         ]
+        assert (tmp_path / core.DEFAULT_CONFIG).is_file()
+        assert not (tmp_path / core.LEGACY_CONFIG_NAME).exists()
+        assert "本目录只供 **TaskPilot Agent任务精灵** 使用" in (tmp_path / "taskpilot/README.md").read_text(encoding="utf-8")
+        assert "AI 工具必读" in (tmp_path / "taskpilot/AGENTS.md").read_text(encoding="utf-8")
+
+    def test_legacy_root_config_remains_supported(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        template = (ROOT / "templates" / "taskpilot.toml").read_text(encoding="utf-8")
+        legacy = tmp_path / core.LEGACY_CONFIG_NAME
+        legacy.write_text(template, encoding="utf-8")
+
+        config = core.Config.load(tmp_path)
+
+        assert config.config_path == legacy
+        assert config.tasks == tmp_path / core.DEFAULT_TASKS
+
+    def test_custom_root_paths_preserve_project_instructions(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        readme = tmp_path / "README.md"
+        agents = tmp_path / "AGENTS.md"
+        readme.write_text("project readme", encoding="utf-8")
+        agents.write_text("project agents", encoding="utf-8")
+
+        core.init_project(args(tmp_path, "init", tasks="tasks.md", status="status.md"))
+
+        assert (tmp_path / core.LEGACY_CONFIG_NAME).is_file()
+        assert (tmp_path / "tasks.md").is_file()
+        assert readme.read_text(encoding="utf-8") == "project readme"
+        assert agents.read_text(encoding="utf-8") == "project agents"
+        (tmp_path / ".gitignore").write_text("README.md\nAGENTS.md\n", encoding="utf-8")
+        core._require_trackable(core.Config.load(tmp_path), core.Git(tmp_path))
 
     def test_init_refuses_overwrite(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
@@ -241,18 +274,61 @@ class TestFormats:
         with pytest.raises(core.TaskPilotError, match="拒绝覆盖"):
             core.init_project(args(tmp_path, "init"))
 
+    def test_default_init_refuses_existing_legacy_config(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(tmp_path, "init"))
+
+        with pytest.raises(core.TaskPilotError, match="拒绝覆盖已有配置") as error:
+            core.init_project(args(
+                tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+            ))
+
+        assert core.LEGACY_CONFIG_NAME in str(error.value)
+        assert not (tmp_path / core.DEFAULT_CONFIG).exists()
+
+    def test_custom_init_refuses_existing_default_config(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(
+            tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+        ))
+
+        with pytest.raises(core.TaskPilotError, match="拒绝覆盖已有配置") as error:
+            core.init_project(args(tmp_path, "init"))
+
+        assert core.DEFAULT_CONFIG in str(error.value)
+        assert not (tmp_path / core.LEGACY_CONFIG_NAME).exists()
+
+    def test_init_refuses_symlinked_alternate_config(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        target = tmp_path / "legacy-config"
+        target.write_text("keep", encoding="utf-8")
+        (tmp_path / core.LEGACY_CONFIG_NAME).symlink_to(target)
+
+        with pytest.raises(core.TaskPilotError, match=core.LEGACY_CONFIG_NAME):
+            core.init_project(args(
+                tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+            ))
+
+        assert target.read_text(encoding="utf-8") == "keep"
+
     def test_default_paths_are_trackable_and_ignored_paths_are_rejected(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
         core.init_project(args(tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS))
+        assert (tmp_path / core.DEFAULT_CONFIG).is_file()
         assert (tmp_path / "taskpilot/tasks.md").is_file()
         assert (tmp_path / "taskpilot/status.md").is_file()
-        ignored = tmp_path / "ignored"
+        assert (tmp_path / "taskpilot/README.md").is_file()
+        assert (tmp_path / "taskpilot/AGENTS.md").is_file()
+        custom_repo = tmp_path / "custom-repo"
+        custom_repo.mkdir()
+        git(custom_repo, "init")
+        ignored = custom_repo / "ignored"
         ignored.mkdir()
-        git(tmp_path, "config", "core.excludesFile", str(tmp_path / ".gitignore"))
-        (tmp_path / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+        git(custom_repo, "config", "core.excludesFile", str(custom_repo / ".gitignore"))
+        (custom_repo / ".gitignore").write_text("ignored/\n", encoding="utf-8")
         with pytest.raises(core.TaskPilotError, match="忽略"):
             core.init_project(args(
-                tmp_path, "init", tasks="ignored/tasks.md", status="ignored/status.md"
+                custom_repo, "init", tasks="ignored/tasks.md", status="ignored/status.md"
             ))
 
     def test_referenced_task_detail_must_not_be_ignored(self, tmp_path: Path) -> None:
@@ -265,12 +341,161 @@ class TestFormats:
         with pytest.raises(core.TaskPilotError, match="忽略"):
             core._require_trackable(core.Config.load(tmp_path), core.Git(tmp_path))
 
+    def test_workspace_instructions_must_not_be_ignored(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(
+            tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+        ))
+        (tmp_path / ".gitignore").write_text("taskpilot/README.md\n", encoding="utf-8")
+
+        with pytest.raises(core.TaskPilotError, match="忽略"):
+            core._require_trackable(core.Config.load(tmp_path), core.Git(tmp_path))
+
     def test_init_commit_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["init", "--commit"]).commit is True
+
+    def test_cleanup_dry_run_flag_is_parsed(self) -> None:
+        assert core.parser().parse_args(["cleanup", "--dry-run"]).dry_run is True
 
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
+
+
+class TestCleanup:
+    def test_cleanup_removes_inactive_managed_runtime_only(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        session = core.load_session(directory)
+        session["active"] = False
+        core.save_session(directory, session)
+        temporary = directory / "state-index-stale"
+        temporary.write_text("stale", encoding="utf-8")
+        unknown = directory / "keep.txt"
+        unknown.write_text("keep", encoding="utf-8")
+
+        preview = core.cleanup_project(args(repo, "cleanup", dry_run=True))
+
+        assert preview["result"] == "dry-run"
+        assert (repo / ".git/hooks/post-commit").exists()
+        assert (directory / "runner.lock").exists()
+        result = core.cleanup_project(args(repo, "cleanup", dry_run=False))
+        assert result["result"] == "cleaned"
+        assert not (repo / ".git/hooks/post-commit").exists()
+        assert not (directory / "hook.sha256").exists()
+        assert not (directory / "runner.lock").exists()
+        assert not (directory / "session.json").exists()
+        assert not temporary.exists()
+        assert unknown.read_text(encoding="utf-8") == "keep"
+        assert (repo / "docs/tasks/tasks.md").is_file()
+
+    @pytest.mark.parametrize("keep_lock", [True, False])
+    def test_cleanup_preserves_active_session(
+        self, remote: Path, tmp_path: Path, keep_lock: bool
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        if not keep_lock:
+            (directory / "runner.lock").unlink()
+
+        result = core.cleanup_project(args(repo, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "session.active"}
+        assert (repo / ".git/hooks/post-commit").is_file()
+        assert (directory / "runner.lock").is_file() == keep_lock
+        assert (directory / "session.json").is_file()
+
+    @pytest.mark.parametrize("keep_lock", [True, False])
+    def test_cleanup_preserves_unknown_session(
+        self, remote: Path, tmp_path: Path, keep_lock: bool
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        (directory / "session.json").write_text("{broken", encoding="utf-8")
+        if not keep_lock:
+            (directory / "runner.lock").unlink()
+
+        result = core.cleanup_project(args(repo, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "session.unknown"}
+        assert (repo / ".git/hooks/post-commit").is_file()
+        assert (directory / "runner.lock").is_file() == keep_lock
+
+    def test_cleanup_preserves_symlinked_hook(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        outside = tmp_path / "outside-hook"
+        outside.write_text("keep", encoding="utf-8")
+        hook = tmp_path / ".git/hooks/post-commit"
+        hook.symlink_to(outside)
+
+        result = core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "runtime.symlink"}
+        assert hook.is_symlink() and outside.read_text(encoding="utf-8") == "keep"
+
+    def test_cleanup_preserves_modified_hook(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        session = core.load_session(directory)
+        session["active"] = False
+        core.save_session(directory, session)
+        hook = repo / ".git/hooks/post-commit"
+        hook.write_text(hook.read_text(encoding="utf-8") + "# manual\n", encoding="utf-8")
+
+        result = core.cleanup_project(args(repo, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "hook.modified"}
+        assert "# manual" in hook.read_text(encoding="utf-8")
+        assert (directory / "runner.lock").is_file()
+
+    def test_cleanup_preserves_symlinked_runtime(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        marker = outside / "keep.txt"
+        marker.write_text("keep", encoding="utf-8")
+        (tmp_path / ".git/taskpilot").symlink_to(outside, target_is_directory=True)
+
+        result = core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "runtime.symlink"}
+        assert marker.read_text(encoding="utf-8") == "keep"
+
+    def test_cleanup_preserves_symlinked_hooks_directory(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        hooks = tmp_path / ".git/hooks"
+        outside = tmp_path / "outside-hooks"
+        hooks.rename(outside)
+        hooks.symlink_to(outside, target_is_directory=True)
+        hook = outside / "post-commit"
+        hook.write_text("keep", encoding="utf-8")
+
+        result = core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "runtime.symlink"}
+        assert hooks.is_symlink() and hook.read_text(encoding="utf-8") == "keep"
+
+    def test_cleanup_preserves_symlinked_git_directory(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        git_dir = tmp_path / "outside-git"
+        (tmp_path / ".git").rename(git_dir)
+        (tmp_path / ".git").symlink_to(git_dir, target_is_directory=True)
+        hook = git_dir / "hooks/post-commit"
+        hook.write_text("keep", encoding="utf-8")
+
+        result = core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))
+
+        assert result == {"result": "preserved", "reason": "runtime.symlink"}
+        assert (tmp_path / ".git").is_symlink()
+        assert hook.read_text(encoding="utf-8") == "keep"
+
+    def test_cleanup_is_idempotent_when_absent(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        assert core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))["result"] == "not-found"
 
 
 class TestLifecycle:
@@ -293,11 +518,13 @@ class TestLifecycle:
         result = core.init_project(args(repo, "init", commit=True))
 
         assert result["committed"] == "true" and result["pushed"] == "true"
-        assert (repo / core.CONFIG_NAME).is_file()
+        assert (repo / core.LEGACY_CONFIG_NAME).is_file()
         assert (repo / "docs/tasks/tasks.md").is_file()
         assert (repo / "docs/tasks/tasks/TASK-0001.md").is_file()
         assert (repo / "docs/tasks/agents.toml").is_file()
         assert (repo / "docs/tasks/routing.toml").is_file()
+        assert (repo / "docs/tasks/README.md").is_file()
+        assert (repo / "docs/tasks/AGENTS.md").is_file()
         assert git(repo, "status", "--porcelain") == ""
         assert git(repo, "rev-parse", "HEAD") == git(bare, "rev-parse", "main")
         assert "初始化 Agent任务精灵" in git(repo, "show", "-s", "--format=%B", "HEAD")
@@ -317,7 +544,7 @@ class TestLifecycle:
             git(repo, "add", "dirty.txt")
         with pytest.raises(core.TaskPilotError, match="不干净"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.CONFIG_NAME).exists()
+        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
 
     def test_init_commit_requires_origin_upstream(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -329,7 +556,7 @@ class TestLifecycle:
         commit(repo, "test: seed")
         with pytest.raises(core.TaskPilotError, match="origin"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.CONFIG_NAME).exists()
+        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
 
     def test_init_commit_rejects_existing_post_commit_hook(self, tmp_path: Path) -> None:
         bare = tmp_path / "remote.git"
@@ -352,7 +579,7 @@ class TestLifecycle:
 
         with pytest.raises(core.TaskPilotError, match="post-commit"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.CONFIG_NAME).exists()
+        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
 
     def test_init_commit_rejects_unpushed_local_commits(self, tmp_path: Path) -> None:
         bare = tmp_path / "remote.git"
@@ -374,7 +601,7 @@ class TestLifecycle:
 
         with pytest.raises(core.TaskPilotError, match="尚未推送"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.CONFIG_NAME).exists()
+        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
         assert git(bare, "rev-parse", "main") != git(repo, "rev-parse", "HEAD")
 
     @pytest.mark.parametrize("failed_command", ["add", "commit"])
@@ -383,9 +610,9 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
-            "docs/tasks/tasks/TASK-0001.md",
+            "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
             (repo / name).unlink()
         commit(repo, "test: remove taskpilot config")
@@ -401,7 +628,7 @@ class TestLifecycle:
         with pytest.raises(core.TaskPilotError, match="初始化提交失败"):
             core.init_project(args(repo, "init", commit=True))
         assert git(repo, "status", "--porcelain") == ""
-        assert not (repo / core.CONFIG_NAME).exists()
+        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
         assert not (repo / "docs/tasks/agents.toml").exists()
         assert not (repo / "docs/tasks/tasks/TASK-0001.md").exists()
 
@@ -410,9 +637,9 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
-            "docs/tasks/tasks/TASK-0001.md",
+            "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
             (repo / name).unlink()
         commit(repo, "test: remove taskpilot config")
@@ -437,9 +664,9 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
-            "docs/tasks/tasks/TASK-0001.md",
+            "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
             (repo / name).unlink()
         commit(repo, "test: remove taskpilot config")
@@ -463,9 +690,9 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
-            "docs/tasks/tasks/TASK-0001.md",
+            "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
             (repo / name).unlink()
         (repo / "README.md").write_text("seed\n", encoding="utf-8")
@@ -514,6 +741,7 @@ class TestLifecycle:
         assert core.retry(args(repo, "retry", task="TASK-0002"))["result"] == "retried"
         assert status_rows(repo)[1].state == "待执行"
         assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+        assert not (repo / ".git/taskpilot").exists()
 
     def test_release_after_remote_task_change_allows_other_agent(
         self, remote: Path, tmp_path: Path

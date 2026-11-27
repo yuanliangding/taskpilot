@@ -5,6 +5,7 @@ Author: TaskPilot contributors
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -205,6 +206,69 @@ class TestCursor:
         assert result.returncode == 0, result.stderr
         assert 'result="not-installed"' in result.stdout
 
+    def test_uninstall_cleans_receipt_after_manual_file_removal(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        target = home / ".cursor/plugins/local/taskpilot"
+        wrapper = home / ".cursor/commands/taskpilot.md"
+        receipt = home / ".cursor/taskpilot/install-receipt.json"
+        shutil.rmtree(target)
+        wrapper.unlink()
+
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+
+        assert result.returncode == 0, result.stderr
+        assert 'result="uninstalled"' in result.stdout
+        assert not receipt.exists()
+        assert not (home / ".cursor/taskpilot").exists()
+        assert not (home / ".cursor/plugins/local").exists()
+        assert not (home / ".cursor/commands").exists()
+
+    def test_uninstall_cleans_inactive_project_runtime(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        directory = repo / ".git/taskpilot"
+        directory.mkdir()
+        hook = repo / ".git/hooks/post-commit"
+        text = "#!/bin/sh\n# Managed by TaskPilot; do not edit.\nexit 0\n"
+        hook.write_text(text, encoding="utf-8")
+        (directory / "hook.sha256").write_text(
+            hashlib.sha256(text.encode()).hexdigest() + "\n", encoding="utf-8"
+        )
+        (directory / "runner.lock").write_text("agent@test:1", encoding="utf-8")
+        (directory / "session.json").write_text('{"active": false}\n', encoding="utf-8")
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+
+        assert result.returncode == 0, result.stderr
+        assert 'runtime="cleaned"' in result.stdout
+        assert not hook.exists()
+        assert not directory.exists()
+        assert not (home / ".cursor/plugins/local/taskpilot").exists()
+
+    def test_uninstall_refuses_active_project_runtime(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        directory = repo / ".git/taskpilot"
+        directory.mkdir()
+        hook = repo / ".git/hooks/post-commit"
+        text = "#!/bin/sh\n# Managed by TaskPilot; do not edit.\nexit 0\n"
+        hook.write_text(text, encoding="utf-8")
+        (directory / "hook.sha256").write_text(
+            hashlib.sha256(text.encode()).hexdigest() + "\n", encoding="utf-8"
+        )
+        (directory / "runner.lock").write_text("agent@test:1", encoding="utf-8")
+        (directory / "session.json").write_text('{"active": true}\n', encoding="utf-8")
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+
+        result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
+
+        assert result.returncode == 2
+        assert "session.active" in result.stderr
+        assert hook.is_file() and directory.is_dir()
+        assert (home / ".cursor/plugins/local/taskpilot").is_dir()
+
     def test_modified_wrapper_refuses_delete(self, install_env) -> None:
         plugin, home, repo, _ = install_env
         assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
@@ -265,6 +329,53 @@ class TestCursor:
 
 
 class TestQoder:
+    def test_default_scope_is_project(self, install_env) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", path=binaries)
+
+        assert result.returncode == 0, result.stderr
+        assert json.loads((tmp_path / "qoder-state").read_text()) == ["project"]
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert any(call[:2] == ["plugin", "install"] and call[-2:] == ["--scope", "project"] for call in calls)
+
+    def test_default_install_warns_about_legacy_user_scope(self, install_env, tmp_path) -> None:
+        plugin, home, repo, _ = install_env
+        binaries = fake_qoder(tmp_path)
+        (tmp_path / "qoder-state").write_text(json.dumps(["user"]), encoding="utf-8")
+
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", path=binaries)
+
+        assert result.returncode == 0, result.stderr
+        assert "所有项目可见" in result.stderr
+        assert "--scope user --uninstall" in result.stderr
+        assert json.loads((tmp_path / "qoder-state").read_text()) == ["user", "project"]
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert not any(call[:2] == ["plugin", "uninstall"] for call in calls)
+
+    def test_uninstall_cleans_runtime_when_plugin_already_absent(self, install_env, tmp_path) -> None:
+        plugin, home, repo, _ = install_env
+        binaries = fake_qoder(tmp_path)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        directory = repo / ".git/taskpilot"
+        directory.mkdir()
+        hook = repo / ".git/hooks/post-commit"
+        text = "#!/bin/sh\n# Managed by TaskPilot; do not edit.\nexit 0\n"
+        hook.write_text(text, encoding="utf-8")
+        (directory / "hook.sha256").write_text(
+            hashlib.sha256(text.encode()).hexdigest() + "\n", encoding="utf-8"
+        )
+        (directory / "runner.lock").write_text("agent@test:1", encoding="utf-8")
+        (directory / "session.json").write_text('{"active": false}\n', encoding="utf-8")
+
+        result = run(plugin, "uninstall.py", home, repo, "--host", "qoder", path=binaries)
+
+        assert result.returncode == 0, result.stderr
+        assert 'result="not-installed"' in result.stdout
+        assert 'runtime="cleaned"' in result.stdout
+        assert not hook.exists() and not directory.exists()
+
     def test_install_list_uninstall_contract(self, install_env) -> None:
         plugin, home, repo, tmp_path = install_env
         binaries = fake_qoder(tmp_path)
@@ -275,7 +386,7 @@ class TestQoder:
         calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
         assert ["plugin", "validate", "--strict", str(plugin)] in calls
         assert ["plugin", "install", str(plugin), "--scope", "local"] in calls
-        assert ["plugin", "uninstall", "taskpilot", "--scope", "local"] in calls
+        assert ["plugin", "uninstall", "taskpilot", "--scope", "local", "--keep-data"] in calls
         assert calls.count(["plugin", "list", "--json"]) == 4
         assert all("--scope" not in call for call in calls if call[:2] == ["plugin", "list"])
 
@@ -431,7 +542,10 @@ class TestPackaging:
             capture_output=True, text=True,
         )
         assert initialized.returncode == 0, initialized.stderr
-        assert (repo / ".taskpilot.toml").is_file()
+        assert (repo / "taskpilot/config.toml").is_file()
+        assert not (repo / ".taskpilot.toml").exists()
+        assert (repo / "taskpilot/README.md").is_file()
+        assert (repo / "taskpilot/AGENTS.md").is_file()
         assert (repo / "taskpilot/agents.toml").is_file()
         assert (repo / "taskpilot/routing.toml").is_file()
         assert (repo / "taskpilot/tasks/TASK-0001.md").is_file()

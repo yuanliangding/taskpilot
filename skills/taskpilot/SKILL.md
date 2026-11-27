@@ -14,10 +14,10 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 ## 启动前
 
-1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则。
-2. 执行 `status`。缺少 `.taskpilot.toml` 时先不修改项目；`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化。旧项目仍使用其配置路径。
+1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则；若存在 `taskpilot/`，还必须读取其中的 `README.md`、`AGENTS.md`、`tasks.md` 和 `status.md`。
+2. 执行 `status`。缺少 `taskpilot/config.toml` 和旧 `.taskpilot.toml` 时先不修改项目；`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化。旧项目仍使用其配置路径。
 3. 自动初始化前确认：工作区干净、当前分支不是 detached HEAD、已跟踪 `origin` upstream、没有尚未推送的本地提交、已配置 Git 作者身份、没有进行中的 Git 操作，也不存在 `post-commit` Hook。已初始化项目启动前确认工作区干净、分支与 Git 状态正常，并跟踪配置的 remote。不代用户处理这些阻断。
-4. 缺少 `.taskpilot.toml` 且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；成功后重新执行 `status`。
+4. 两种配置均缺失且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；成功后重新执行 `status`。
 5. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数或 `start` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，然后进入循环。
 
 ## 启动、停止与恢复
@@ -42,6 +42,7 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 ## 安全约束
 
 - 不启动第二个 Agent、daemon 或独立 Qoder/Cursor 进程。
+- `taskpilot/` 只供 TaskPilot 使用，必须随项目提交；不得在其中写入业务文档、系统设计、源代码或构建产物，也不得忽略其他 Agent 已登记的任务。
 - 不绕过精灵核心直接编辑状态文件；任务散列码或路由不匹配时，按上述恢复流程完成或释放任务，不得让任务永久锁死。
 - 不绕过 `taskpilot/agents.toml` 的硬约束抢任务；模型和能力由项目配置声明，不猜测当前宿主能力。
 - 不使用 `git add -A`，不 stash、restore、clean、强推或自动解决冲突。

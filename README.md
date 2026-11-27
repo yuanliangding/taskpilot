@@ -36,6 +36,8 @@ curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/instal
 
 安装完成后，Qoder 执行 `/plugins reload` 或重启 CLI；Cursor 执行 `Developer: Reload Window` 或重启应用。升级、卸载和源码安装方式见[使用详解](GUIDE.md#安装升级与卸载)。
 
+Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加 `--scope user` 会安装到全局作用域，使所有项目都能看到 TaskPilot；通常不需要这样做。安装插件本身不会初始化项目，也不会把任务队列写入其他项目。
+
 ### 2. 启动队列
 
 在 Qoder 或 Cursor 对话中执行：
@@ -75,11 +77,17 @@ curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/instal
 
 ## 数据保存在哪里
 
+- `taskpilot/config.toml`：项目配置；旧项目根目录 `.taskpilot.toml` 仍可读取。
 - `taskpilot/tasks.md`：你维护的不可变任务清单。
 - `taskpilot/tasks/`：复杂任务的独立说明文件；初始化时包含一个问候 Demo。
 - `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。
 - `taskpilot/agents.toml`：工具、模型、能力与错峰时间窗口。
 - `taskpilot/routing.toml`：每个任务的硬约束。
+- `taskpilot/README.md` 与 `taskpilot/AGENTS.md`：工作目录用途、提交要求和 AI 工具边界。
+
+`taskpilot/` 是 TaskPilot 专用目录，不是业务文档、系统设计或代码目录。请将整个目录随项目提交并推送，不要加入 `.gitignore`，这样不同电脑和 Agent 才能通过同一远端队列协作。其他 AI 工具开始工作前应先读取其中的 `AGENTS.md`、`tasks.md` 和 `status.md`。
+
+会话锁、临时索引和 Hook 散列位于 `.git/taskpilot/`，只存在本地，不应提交。卸载会保留整个项目工作目录，并清理可确认由 TaskPilot 管理且未活动的本地运行态；活动会话或被手改的 Hook 会保留并提示。
 
 ## 了解更多
 

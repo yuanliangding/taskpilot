@@ -12,13 +12,25 @@ The TaskPilot core handles four things: reading tasks, filtering routes, publish
 
 The project working directory contains by default:
 
+- `taskpilot/config.toml`: project configuration; legacy root-level `.taskpilot.toml` files remain supported.
 - `taskpilot/tasks.md`: the immutable task list maintained by you.
 - `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
 - `taskpilot/status.md`: status and execution records maintained by TaskPilot.
 - `taskpilot/agents.toml`: tools, models, capabilities, and off-peak time windows.
 - `taskpilot/routing.toml`: hard constraints for each task.
+- `taskpilot/README.md` and `taskpilot/AGENTS.md`: workspace purpose, commit requirements, and AI-tool boundaries.
 
 Tasks advance in file order. The core first registers candidate executors, then confirms a single owner, and only then hands the task to the current agent. Status is synchronized through the Git remote, so different computers and tools can share one queue.
+
+### Workspace Boundaries and Collaboration
+
+`taskpilot/` is dedicated to TaskPilot. It is not a directory for business documentation, system design, source code, or temporary drafts. Business changes belong in the project's normal directories.
+
+- Initialization creates `README.md` and `AGENTS.md`. Other AI tools should read them together with `tasks.md` and `status.md` before writing documentation, design, or code, so registered and running tasks are not ignored.
+- Commit and push the entire workspace with the project; do not add it to `.gitignore`. This is required for agents in different locations to share one queue.
+- Do not edit `status.md` manually, bypass the claim handshake or routing constraints, or place business files in the workspace.
+- `.git/taskpilot/` contains local session locks, temporary indexes, and hook hashes. It is never committed.
+- With a custom `--tasks` directory, configuration remains at the repository root as `.taskpilot.toml` so the core can discover the custom workspace. The default `taskpilot/` workspace uses `taskpilot/config.toml`.
 
 ## Installation, Upgrade, and Uninstall
 
@@ -43,13 +55,18 @@ curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/instal
 
 The script detects the host automatically:
 
-- Qoder: installs at `user` scope by default.
-- Cursor: installs to the local plugin directory `~/.cursor/plugins/local/taskpilot/`.
+- Qoder: installs at `project` scope by default and is visible only in the current project.
+- Cursor: installs to `~/.cursor/plugins/local/taskpilot/`. Plugin files live in the user directory, but task data still belongs only to the current project.
+
+Qoder's `user` scope is global and makes TaskPilot visible in every project when explicitly selected. Installation, upgrade, and uninstall operate only on host plugin files. They do not initialize a project or copy project task data into other projects.
 
 You can also specify the host explicitly:
 
 ```bash
-# Qoder
+# Qoder, project scope by default
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder
+
+# Qoder, only when global visibility is intentionally required
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope user
 
 # Cursor
@@ -86,8 +103,8 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 Specify the same host and scope used during installation:
 
 ```bash
-# Qoder; must match the installation scope
-curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope user --uninstall
+# Qoder, project by default; use --scope user here if that was used during installation
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --uninstall
 
 # Cursor
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor --uninstall
@@ -96,23 +113,30 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --uninstall --dry-run
 ```
 
-Uninstalling **does not delete** `.taskpilot.toml` or `taskpilot/` files in your project. Repeated uninstalls report `not-installed`. If Cursor installation files were manually modified or the receipt is invalid, uninstall refuses to delete them so you can inspect the situation first.
+Uninstalling **does not delete** the project's `taskpilot/` workspace. For the current project, it also removes inactive managed hooks, session locks, session files, and temporary indexes only when their hashes validate. Active or unrecognized sessions, manually modified hooks, and symbolic links are preserved and reported. Repeated uninstalls report `not-installed`. Cursor uninstall refuses modified installation files or invalid receipts. If installation files were manually removed but the receipt is still valid, it removes the remaining receipt and empty directories.
+
+You can also preview or clean project runtime state without uninstalling the plugin:
+
+```bash
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+```
 
 ### Manual Installation / Uninstallation from Source
 
 ```bash
 # Install
-python3 /path/to/taskpilot/scripts/install.py --host qoder --scope user --repo /path/to/project
+python3 /path/to/taskpilot/scripts/install.py --host qoder --repo /path/to/project
 python3 /path/to/taskpilot/scripts/install.py --host cursor --scope local --repo /path/to/project
 
 # Uninstall
-python3 /path/to/taskpilot/scripts/uninstall.py --host qoder --scope user --repo /path/to/project
+python3 /path/to/taskpilot/scripts/uninstall.py --host qoder --repo /path/to/project
 python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --repo /path/to/project
 ```
 
 ## First Use
 
-Before starting, make sure the current branch is not detached, Git author identity is configured, the working tree is clean, and no merge, rebase, or cherry-pick is in progress. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `.taskpilot.toml`.
+Before starting, make sure the current branch is not detached, Git author identity is configured, the working tree is clean, and no merge, rebase, or cherry-pick is in progress. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml` (or legacy `.taskpilot.toml`).
 
 ### Automatic Initialization
 
@@ -128,7 +152,7 @@ You can also run the following from the project root:
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-This creates `.taskpilot.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, `taskpilot/routing.toml`, and `taskpilot/tasks/TASK-0001.md`, then commits and pushes automatically. New projects include a greeting example task that references a standalone description file and requires no file changes.
+This creates `taskpilot/config.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, `taskpilot/routing.toml`, `taskpilot/README.md`, `taskpilot/AGENTS.md`, and `taskpilot/tasks/TASK-0001.md`, then commits and pushes automatically. New projects include a greeting example task that references a standalone description file and requires no file changes.
 
 Running `init` without `--commit` only creates the files; you commit them yourself.
 
@@ -193,6 +217,8 @@ python3 /path/to/taskpilot/scripts/task_runner.py claim
 python3 /path/to/taskpilot/scripts/task_runner.py stop
 python3 /path/to/taskpilot/scripts/task_runner.py resume
 python3 /path/to/taskpilot/scripts/task_runner.py deactivate
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup
 ```
 
 `stop` and `resume` publish precise control signals through empty Git commits. They do not overwrite or clean up uncommitted work.
@@ -284,9 +310,13 @@ The host caches the plugin list at startup. Run `/plugins reload` in Qoder or `D
 
 No. Stopping prevents new tasks from starting; the current task can still finish or fail.
 
+**Why can I see TaskPilot in another project?**
+
+Check whether Qoder was explicitly installed with `--scope user`. That scope is global; the default `project` scope affects only the current project. The current installer warns when it detects a legacy `user` installation but never removes a global plugin automatically. Uninstall the old global installation with `--scope user --uninstall`, then reinstall with the default command.
+
 **Does uninstalling delete my tasks?**
 
-No. Uninstall removes only host plugin files. `.taskpilot.toml` and `taskpilot/` in your project are preserved.
+No. The project's `taskpilot/` workspace is preserved. Uninstall only additionally removes inactive managed runtime state in the current project.
 
 **Why does reinstalling not overwrite anything?**
 

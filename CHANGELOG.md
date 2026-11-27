@@ -7,6 +7,8 @@
 ### Added
 
 - 一键安装脚本新增 `--uninstall`，支持预览卸载、幂等卸载并保留项目任务数据。
+- 工作目录初始化新增 `README.md` 与 `AGENTS.md`，明确 TaskPilot 专用边界、提交要求和 AI 工具协作规范。
+- 精灵核心新增 `cleanup`，可安全清理当前项目未活动的受管运行态。
 - 精灵核心新增 `stop` / `resume` 命令，slash 工作流补齐启动、停止、恢复和状态查看闭环。
 - `init` 新增 `--commit`，`/taskpilot start` 可在未初始化时自动创建、提交并推送初始文件。
 - README 增加工作原理与两阶段领取握手插图，重组为以安装和日常使用为主线的说明。
@@ -16,6 +18,10 @@
 
 ### Changed
 
+- Qoder 默认安装作用域改为 `project`；显式 `user` 作用域会提示全局可见，检测到旧 `user` 安装时也会警告且不自动删除。
+- 新项目默认配置移入 `taskpilot/config.toml`，继续兼容根目录 `.taskpilot.toml`。
+- 卸载会清理未活动的受管 Hook、会话与临时索引；活动或无法确认的运行态保留并提示。
+- Cursor 卸载支持清理手动删除安装文件后剩余的有效回执和空目录。
 - Cursor 卸载允许清理任一版本的有效受管回执；Qoder 未安装时返回 `not-installed`。
 - `tasks.md` 与 `status.md` 默认使用 Markdown 表格，同时兼容旧行格式。
 - 双宿主插件显示名统一为“Agent任务精灵”。

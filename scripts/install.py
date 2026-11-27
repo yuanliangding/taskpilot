@@ -44,6 +44,12 @@ def main() -> int:
             cli = qoder_cli()
             run([cli, "plugin", "validate", "--strict", str(PLUGIN_ROOT)], cwd=repo)
             listing = qoder_list(cli, repo)
+            if args.scope != "user" and qoder_find(listing, "user") is not None:
+                print(
+                    "warning: 检测到旧版 Qoder user 作用域安装，它仍对所有项目可见；"
+                    "请先运行 --scope user --uninstall，再用默认 project 作用域安装。",
+                    file=sys.stderr,
+                )
             existing = qoder_find(listing, args.scope, repo)
             if existing is not None:
                 installed_version = str(existing.get("version", ""))
