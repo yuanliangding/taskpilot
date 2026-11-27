@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot Agent任务精灵</title>
-  <desc id="desc">拥有锋利长耳、棱角虫翼与尖削叶衣的奇幻精灵，侧身托着任务牌向前飞行。</desc>
+  <desc id="desc">拥有修长尖耳、后掠发丝与轻弧虫翼的年轻奇幻精灵，侧身托着任务牌轻快飞行。</desc>
   <defs>
     <linearGradient id="bg" x1="24" y1="12" x2="232" y2="244" gradientUnits="userSpaceOnUse">
       <stop stop-color="#172554"/>
@@ -15,57 +15,71 @@
   <rect width="256" height="256" rx="56" fill="url(#bg)"/>
   <circle cx="184" cy="122" r="104" fill="url(#glow)"/>
 
-  <!-- 折线接力轨迹，保持背景克制 -->
-  <path d="M28 202 68 216 112 207 154 220 226 199" fill="none" stroke="#99f6e4" stroke-width="3" stroke-linejoin="bevel" opacity="0.24"/>
-  <path d="m38 196 6-4 6 4-6 4ZM96 208l5-3 5 3-5 3ZM186 216l5-3 5 3-5 3ZM211 57l4-3 4 3-4 3Z" fill="#5eead4" opacity="0.60"/>
+  <!-- 长而轻的接力轨迹，只用低弧度曲线 -->
+  <path d="M29 201C63 211 89 207 117 214C151 222 185 211 225 200" fill="none" stroke="#99f6e4" stroke-width="3" stroke-linecap="round" opacity="0.24"/>
+  <g fill="#5eead4" opacity="0.60">
+    <circle cx="39" cy="204" r="3"/>
+    <circle cx="98" cy="211" r="3"/>
+    <circle cx="188" cy="214" r="3"/>
+    <circle cx="214" cy="57" r="3"/>
+  </g>
 
-  <!-- 四片棱角虫翼，像刀切出的透光薄片 -->
-  <path d="M129 132 99 96 48 72 69 121 119 151Z" fill="#5eead4" fill-opacity="0.36" stroke="#99f6e4" stroke-width="3" stroke-linejoin="miter"/>
-  <path d="M142 130 170 91 219 70 204 117 151 151Z" fill="#5eead4" fill-opacity="0.30" stroke="#99f6e4" stroke-width="3" stroke-linejoin="miter"/>
-  <path d="M122 147 84 143 55 178 94 181 132 163Z" fill="#2dd4bf" fill-opacity="0.32" stroke="#5eead4" stroke-width="3" stroke-linejoin="miter"/>
-  <path d="M145 146 180 140 211 174 174 183 138 164Z" fill="#2dd4bf" fill-opacity="0.28" stroke="#5eead4" stroke-width="3" stroke-linejoin="miter"/>
-  <path d="m119 144-48-48m52 51-40 29m69-48 54-45m-50 50 45 30" fill="none" stroke="#ccfbf1" stroke-width="2.5" stroke-linejoin="miter" opacity="0.66"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- 四片纤长虫翼，弧度舒展但不卷曲 -->
+    <path d="M127 134C105 111 79 83 47 68C62 107 88 137 121 151Z" fill="#5eead4" fill-opacity="0.36" stroke="#99f6e4" stroke-width="3"/>
+    <path d="M142 131C166 105 193 78 221 67C211 103 186 137 149 152Z" fill="#5eead4" fill-opacity="0.30" stroke="#99f6e4" stroke-width="3"/>
+    <path d="M124 149C100 146 75 160 47 186C73 192 104 178 131 162Z" fill="#2dd4bf" fill-opacity="0.32" stroke="#5eead4" stroke-width="3"/>
+    <path d="M145 149C170 143 198 154 222 180C193 190 165 178 138 164Z" fill="#2dd4bf" fill-opacity="0.28" stroke="#5eead4" stroke-width="3"/>
+    <path d="M120 142C94 116 75 92 54 76M122 147C102 157 82 174 57 182M150 140C175 114 195 90 212 76M146 146C167 155 187 171 210 176" fill="none" stroke="#ccfbf1" stroke-width="2.2" opacity="0.66"/>
 
-  <!-- 尖削叶衣与向后拖曳的衣摆 -->
-  <path d="M124 139 109 164 97 203 119 187 133 158Z" fill="#14b8a6"/>
-  <path d="M137 151 153 176 166 207 145 190 130 164Z" fill="#0f766e"/>
+    <!-- 两片长叶衣摆顺着飞行方向向后舒展 -->
+    <path d="M124 145C112 167 99 196 87 216C107 209 124 184 136 158Z" fill="#14b8a6"/>
+    <path d="M139 151C153 176 165 200 179 214C173 187 160 165 148 149Z" fill="#0f766e"/>
 
-  <!-- 双腿使用折线多边形，不用圆头线条 -->
-  <path d="M125 157 119 160 105 183 91 201 97 205 113 188 130 164Z" fill="#99f6e4"/>
-  <path d="M91 201 77 211 94 212 102 204Z" fill="#5eead4"/>
-  <path d="M140 158 147 161 162 181 181 195 177 202 156 189 136 168Z" fill="#5eead4"/>
-  <path d="M181 195 195 202 180 208 173 201Z" fill="#2dd4bf"/>
+    <!-- 腿部拉长，关节只做轻微转折 -->
+    <path d="M126 158C120 174 111 190 98 205L104 211C119 197 130 179 136 164Z" fill="#99f6e4"/>
+    <path d="M98 205C90 210 82 215 74 218C87 223 98 220 106 212Z" fill="#5eead4"/>
+    <path d="M141 159C151 175 163 191 180 202L177 209C158 201 145 183 135 166Z" fill="#5eead4"/>
+    <path d="M180 202C188 204 195 207 201 212C190 215 181 213 174 208Z" fill="#2dd4bf"/>
 
-  <!-- 后展的手臂与尖指 -->
-  <path d="M119 120 112 124 96 139 86 151 91 156 105 145 124 132Z" fill="#2dd4bf"/>
-  <path d="M86 151 76 157 84 162 93 155Z" fill="#ccfbf1"/>
-  <path d="m82 155-8 2m12-1-6 6" fill="none" stroke="#ccfbf1" stroke-width="2.5" stroke-linecap="square"/>
+    <!-- 后展手臂与细长指尖 -->
+    <path d="M120 121C108 131 98 143 89 154L83 150C91 133 103 120 116 112Z" fill="#2dd4bf"/>
+    <path d="M83 150C76 153 70 159 64 165C75 166 82 162 89 155Z" fill="#ccfbf1"/>
+    <path d="M72 160C67 161 63 163 59 166" fill="none" stroke="#ccfbf1" stroke-width="2.4"/>
 
-  <!-- 窄躯干、高领与菱形腰带 -->
-  <path d="M126 108 145 112 151 132 142 157 123 164 111 145 115 124Z" fill="#0f172a"/>
-  <path d="M126 108 145 112 151 126 139 122 123 133 111 124Z" fill="#2dd4bf"/>
-  <path d="M126 107 132 96 140 103 145 112 136 119Z" fill="#5eead4"/>
-  <path d="m135 147 7-5 7 5-7 6Z" fill="#fbbf24"/>
+    <!-- 窄躯干与轻量叶衣，减少厚重盔甲感 -->
+    <path d="M124 109C132 105 143 107 148 115C151 130 148 145 141 158C134 163 124 161 117 155C113 140 116 121 124 109Z" fill="#0f172a"/>
+    <path d="M122 117C127 115 133 116 137 119L140 147C135 154 126 157 119 151C121 138 120 126 122 117Z" fill="#14b8a6"/>
+    <path d="M125 109C130 106 139 106 145 112L141 120C136 123 129 122 123 118Z" fill="#5eead4"/>
+    <path d="M136 144C140 143 143 146 141 149C139 152 135 151 134 148Z" fill="#fbbf24"/>
 
-  <!-- 哈利·波特式长尖耳与锐利侧脸，头部保持小比例 -->
-  <path d="M116 76 89 61 111 86Z" fill="#99f6e4" stroke="#0f766e" stroke-width="2.5" stroke-linejoin="miter"/>
-  <path d="M147 74 174 55 156 88Z" fill="#5eead4" stroke="#0f766e" stroke-width="2.5" stroke-linejoin="miter"/>
-  <path d="m105 72 12 9m48-16-10 16" fill="none" stroke="#0f766e" stroke-width="2" stroke-linejoin="miter"/>
-  <path d="M120 61 140 58 150 70 154 82 164 88 153 93 150 104 136 112 120 104 113 89 115 73Z" fill="#ccfbf1" stroke="#0f766e" stroke-width="2.5" stroke-linejoin="miter"/>
-  <path d="M114 75 112 61 126 50 145 53 154 66 148 70 136 64 126 70 120 83Z" fill="#0f766e"/>
-  <path d="M126 55 119 37 131 46 135 28 140 50Z" fill="#2dd4bf"/>
-  <path d="M139 53 148 35 151 51 163 42 153 62Z" fill="#5eead4"/>
-  <path d="m138 76 12 3-9 4Z" fill="#0f172a"/>
-  <path d="m139 91 9 4-10 2m2 6 7-1" fill="none" stroke="#0f766e" stroke-width="2.5" stroke-linejoin="miter"/>
+    <!-- 后掠长发，用长而浅的弧线替代尖锐发束 -->
+    <path d="M127 62C115 58 106 50 103 39C115 43 126 49 134 57Z" fill="#0f766e"/>
+    <path d="M134 58C125 51 121 42 122 32C132 39 140 47 143 57Z" fill="#0f766e"/>
+    <path d="M121 79C110 82 102 90 99 101C109 96 118 91 125 86Z" fill="#115e59"/>
 
-  <!-- 前伸手臂托住无圆角的任务牌 -->
-  <path d="M143 119 150 124 166 116 178 102 183 107 171 124 151 135 140 129Z" fill="#5eead4"/>
-  <path d="M178 102 184 98 189 104 183 110Z" fill="#ccfbf1"/>
-  <g transform="rotate(10 193 88)">
-    <path d="M188 62 205 68 209 93 196 110 177 102 174 76Z" fill="#5eead4" opacity="0.20"/>
-    <path d="M188 67 201 72 204 93 194 104 182 98 179 77Z" fill="#ccfbf1" stroke="#5eead4" stroke-width="3" stroke-linejoin="miter"/>
-    <path d="m185 85 6 6 11-15" fill="none" stroke="#0f766e" stroke-width="4" stroke-linecap="square" stroke-linejoin="miter"/>
-    <path d="M186 97h14" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="square"/>
-    <path d="m201 72 4-4 4 4-4 4Z" fill="#fbbf24"/>
+    <!-- 修长尖耳保留精灵辨识度，耳尖只做轻微弧线 -->
+    <path d="M122 81C108 76 91 67 76 59C86 77 102 91 121 96Z" fill="#99f6e4" stroke="#0f766e" stroke-width="2.5"/>
+    <path d="M146 80C157 73 168 64 177 55C174 72 164 87 151 94Z" fill="#5eead4" stroke="#0f766e" stroke-width="2.5"/>
+    <path d="M117 85C104 79 94 72 86 66M151 83C160 76 167 68 172 61" fill="none" stroke="#0f766e" stroke-width="2"/>
+
+    <!-- 小头、尖下巴与更轻快的年轻表情 -->
+    <path d="M124 69C131 62 142 61 149 68C154 76 153 84 158 89C156 94 152 97 150 101C145 108 137 112 130 108C123 103 119 96 119 87C119 79 120 74 124 69Z" fill="#ccfbf1" stroke="#0f766e" stroke-width="2.5"/>
+    <path d="M121 82C116 71 121 61 130 57C141 52 152 58 156 67C152 65 147 63 143 64C138 72 130 77 121 82Z" fill="#0f766e"/>
+    <path d="M140 57C145 49 152 43 160 40C158 49 154 56 150 63Z" fill="#2dd4bf"/>
+    <path d="M139 80C142 77 146 77 149 80C146 83 142 84 139 80Z" fill="#0f172a"/>
+    <circle cx="145" cy="79.5" r="1.2" fill="#ffffff" stroke="none"/>
+    <path d="M139 75Q144 73 148 75M151 85Q153 88 150 89M139 96Q144 99 149 95" fill="none" stroke="#0f766e" stroke-width="2"/>
+    <ellipse cx="138" cy="91" rx="3" ry="1.5" fill="#5eead4" opacity="0.55" stroke="none"/>
+
+    <!-- 前伸手臂托住轻巧的任务牌 -->
+    <path d="M145 122C154 125 164 119 174 108L180 110C172 125 159 134 146 133Z" fill="#5eead4"/>
+    <path d="M176 109C180 104 184 101 189 100L190 105C186 108 183 112 180 115Z" fill="#ccfbf1"/>
+    <g transform="rotate(8 196 88)">
+      <path d="M188 65Q190 62 194 64L207 69Q211 71 210 76L207 99Q206 104 202 103L184 98Q180 97 181 93L185 68Q186 65 188 65Z" fill="#5eead4" opacity="0.20"/>
+      <path d="M188 65Q190 62 194 64L207 69Q211 71 210 76L207 99Q206 104 202 103L184 98Q180 97 181 93L185 68Q186 65 188 65Z" fill="#ccfbf1" stroke="#5eead4" stroke-width="3"/>
+      <path d="M187 85L192 91L202 79M188 98Q194 100 201 97" fill="none" stroke="#0f766e" stroke-width="3.5"/>
+      <circle cx="201" cy="70" r="3" fill="#fbbf24" stroke="none"/>
+    </g>
   </g>
 </svg>
