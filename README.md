@@ -6,7 +6,7 @@ TaskPilot 把任务清单接入当前 Qoder / Cursor 对话：你按顺序写任
 
 公共仓库：[Gitee](https://gitee.com/yuanliangding/taskpilot) · [GitHub](https://github.com/yuanliangding/taskpilot)。
 
-<img src="assets/logo.svg" alt="TaskPilot Agent任务精灵：忘我演奏悬浮任务键琴的流线头像" width="96" />
+<img src="assets/logo.svg" alt="TaskPilot Agent任务精灵：拥有虫翼与尖耳、托着任务牌向前飞行的森林精灵" width="96" />
 
 ## 适用场景
 

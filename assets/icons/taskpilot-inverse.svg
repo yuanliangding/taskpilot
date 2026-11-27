@@ -1,34 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot 深底反白符号</title>
-  <desc id="desc">适合深色背景、忘我演奏悬浮任务键琴的流线精灵。</desc>
-  <path d="M34 174C22 104 76 38 156 34" fill="none" stroke="#5eead4" stroke-width="5" stroke-linecap="round" opacity="0.34"/>
-  <path d="M48 222c58 34 142 8 174-54" fill="none" stroke="#99f6e4" stroke-width="4" stroke-linecap="round" opacity="0.24"/>
-  <circle cx="42" cy="128" r="6" fill="#5eead4" opacity="0.72"/>
-  <circle cx="176" cy="34" r="5" fill="#99f6e4" opacity="0.72"/>
-  <circle cx="220" cy="166" r="6" fill="#5eead4" opacity="0.56"/>
-  <path d="M82 224c-34-18-44-54-27-86 8 22 25 31 43 23-7 27 9 43 34 43Z" fill="#020617"/>
-  <path d="M129 169c-28-19-40-45-34-77" fill="none" stroke="#5eead4" stroke-width="18" stroke-linecap="round"/>
-  <circle cx="96" cy="82" r="12" fill="#ccfbf1"/>
-  <path d="m88 62 3-9 5 8 9-2-6 7 5 7-9-1-5 8-1-9-9-2 8-4Z" fill="#f59e0b"/>
-  <path d="M91 226c-2-37 19-65 53-70l24 3c27 8 43 31 44 67Z" fill="#020617"/>
-  <path d="M133 145h28v28c-7 11-20 12-28 2Z" fill="#99f6e4"/>
-  <g transform="rotate(-13 151 91)">
-    <path d="M119 88c-19-2-34-15-39-34 20 5 35 15 46 29Z" fill="#5eead4"/>
-    <path d="M112 90c-2-27 15-47 42-49 24-2 43 12 47 34 2 10 3 17 8 21 3 3 1 8-4 9-1 18-12 33-29 39-17 6-35 2-47-9-14-12-18-29-17-45Z" fill="#ccfbf1"/>
-    <path d="M111 82c-8-25 8-47 34-50 24-3 44 8 52 28-17-5-32 0-43 13-15-9-29-7-43 9Z" fill="#115e59"/>
-    <path d="M119 50c-13-13-9-29 7-35" fill="none" stroke="#2dd4bf" stroke-width="6" stroke-linecap="round"/>
-    <path d="M166 84q9 7 18 0" fill="none" stroke="#020617" stroke-width="4" stroke-linecap="round"/>
-    <ellipse cx="184" cy="106" rx="4" ry="5" fill="#115e59"/>
+  <desc id="desc">适合深色背景、拥有透光虫翼与尖耳并托着任务牌的森林精灵。</desc>
+  <path d="M31 192C49 211 76 219 104 211C133 202 150 219 181 220C199 220 215 213 227 200" fill="none" stroke="#5eead4" stroke-width="4" stroke-linecap="round" opacity="0.24"/>
+  <circle cx="38" cy="199" r="5" fill="#5eead4" opacity="0.64"/>
+  <circle cx="96" cy="212" r="5" fill="#99f6e4" opacity="0.58"/>
+  <circle cx="186" cy="219" r="5" fill="#5eead4" opacity="0.52"/>
+  <circle cx="211" cy="61" r="4" fill="#99f6e4" opacity="0.60"/>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M128 137C108 111 83 91 54 91C58 113 82 137 121 151Z" fill="#5eead4" fill-opacity="0.22" stroke="#5eead4" stroke-width="3"/>
+    <path d="M142 135C162 106 188 86 216 89C209 115 183 139 149 151Z" fill="#5eead4" fill-opacity="0.18" stroke="#5eead4" stroke-width="3"/>
+    <path d="M121 149C93 146 70 158 64 181C90 188 113 174 132 160Z" fill="#2dd4bf" fill-opacity="0.20" stroke="#5eead4" stroke-width="3"/>
+    <path d="M145 148C173 144 197 155 204 178C178 186 155 174 137 160Z" fill="#2dd4bf" fill-opacity="0.18" stroke="#5eead4" stroke-width="3"/>
+    <path d="M121 144C102 126 82 109 61 101M124 147C105 150 89 161 77 176M147 144C165 126 184 111 205 99M149 147C168 153 183 164 195 175" fill="none" stroke="#99f6e4" stroke-width="2.5" opacity="0.66"/>
+    <path d="M120 151C109 166 104 187 110 207C124 196 135 181 139 163Z" fill="#14b8a6"/>
+    <path d="M140 160C153 176 166 192 163 210C148 201 137 185 132 166Z" fill="#115e59"/>
+    <path d="M122 169C111 184 103 197 97 207" fill="none" stroke="#99f6e4" stroke-width="8"/>
+    <path d="M97 207C91 210 88 216 93 219L108 219C111 215 105 210 101 208Z" fill="#5eead4"/>
+    <path d="M148 174C158 184 170 191 181 195" fill="none" stroke="#5eead4" stroke-width="9"/>
+    <path d="M181 195C188 195 194 199 193 205L177 208C173 204 176 199 181 195Z" fill="#2dd4bf"/>
+    <path d="M117 132C101 132 91 140 83 150" fill="none" stroke="#2dd4bf" stroke-width="11"/>
+    <circle cx="80" cy="153" r="6" fill="#ccfbf1"/>
+    <path d="M119 121C108 132 108 151 117 166L135 181L156 174C166 154 159 133 147 122L134 115Z" fill="#020617"/>
+    <path d="m121 124 13 15 14-15 5 10-17 17-20-17Z" fill="#2dd4bf"/>
+    <path d="M124 55C114 47 114 36 124 27C132 36 133 46 124 55Z" fill="#2dd4bf"/>
+    <path d="M137 52C136 40 144 32 155 30C158 41 151 50 137 52Z" fill="#5eead4"/>
+    <path d="M112 78C100 71 88 73 83 84C94 87 104 88 115 90Z" fill="#99f6e4"/>
+    <path d="M151 79C161 70 172 71 178 80C168 84 160 87 151 90Z" fill="#5eead4"/>
+    <path d="M112 71C119 61 140 60 149 70C157 81 156 99 148 110C138 121 120 117 113 107C108 96 107 82 112 71Z" fill="#ccfbf1"/>
+    <path d="M110 80C103 69 109 54 122 49C139 43 154 52 157 68C151 65 145 65 139 69C130 65 121 70 115 77Z" fill="#115e59"/>
+    <path d="M137 86q7 5 13-1" fill="none" stroke="#020617" stroke-width="3.5"/>
+    <circle cx="145" cy="97" r="2.5" fill="#2dd4bf"/>
+    <path d="M136 104q6 4 11-1" fill="none" stroke="#115e59" stroke-width="3"/>
+    <path d="M150 132C160 130 168 123 174 116" fill="none" stroke="#5eead4" stroke-width="11"/>
+    <circle cx="177" cy="113" r="6" fill="#ccfbf1"/>
+    <g transform="rotate(8 190 105)">
+      <rect x="169" y="78" width="42" height="54" rx="11" fill="#5eead4" opacity="0.20"/>
+      <rect x="173" y="82" width="34" height="44" rx="8" fill="#ccfbf1" stroke="#5eead4" stroke-width="3"/>
+      <path d="m181 96 5 5 10-12" fill="none" stroke="#115e59" stroke-width="4"/>
+      <path d="M182 110h16" fill="none" stroke="#2dd4bf" stroke-width="3"/>
+      <circle cx="201" cy="89" r="4" fill="#fbbf24"/>
+    </g>
   </g>
-  <path d="M119 157q31 24 65-2l12 17q-44 33-88 1Z" fill="#2dd4bf"/>
-  <g transform="rotate(-10 176 202)">
-    <rect x="124" y="188" width="108" height="30" rx="10" fill="#115e59"/>
-    <rect x="134" y="196" width="16" height="14" rx="4" fill="#99f6e4"/>
-    <rect x="154" y="196" width="16" height="14" rx="4" fill="#ccfbf1"/>
-    <rect x="174" y="196" width="16" height="14" rx="4" fill="#5eead4"/>
-    <rect x="194" y="196" width="16" height="14" rx="4" fill="#f59e0b"/>
-  </g>
-  <path d="M174 170c19 9 33 20 43 32" fill="none" stroke="#5eead4" stroke-width="18" stroke-linecap="round"/>
-  <circle cx="219" cy="205" r="11" fill="#ccfbf1"/>
-  <path d="M204 154c8-9 17-15 27-18M207 143c6-7 13-12 21-15" fill="none" stroke="#99f6e4" stroke-width="4" stroke-linecap="round" opacity="0.72"/>
 </svg>

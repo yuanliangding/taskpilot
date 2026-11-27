@@ -1,33 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot 页签图标</title>
-  <desc id="desc">为 16 至 32 像素尺寸简化的忘我演奏流线精灵。</desc>
+  <desc id="desc">为 16 至 32 像素尺寸简化的虫翼尖耳任务精灵。</desc>
   <rect width="64" height="64" rx="16" fill="#115e59"/>
-  <path d="M8 44C4 26 19 10 39 9" fill="none" stroke="#5eead4" stroke-width="1.8" stroke-linecap="round" opacity="0.34"/>
-  <path d="M12 56c15 8 35 2 43-14" fill="none" stroke="#99f6e4" stroke-width="1.4" stroke-linecap="round" opacity="0.24"/>
-  <circle cx="10" cy="32" r="2" fill="#5eead4" opacity="0.72"/>
-  <circle cx="44" cy="9" r="1.7" fill="#99f6e4" opacity="0.72"/>
-  <path d="M20 56C10 51 8 43 12 36c3 7 8 9 14 6-3 6 1 10 7 10Z" fill="#0f172a"/>
-  <path d="M32 43C26 37 24 30 25 23" fill="none" stroke="#5eead4" stroke-width="5" stroke-linecap="round"/>
-  <circle cx="25" cy="21" r="3.5" fill="#ccfbf1"/>
-  <path d="m23 15 1-3 2 3 3-1-2 2 2 3-3-1-2 3v-3l-3-1 2-1Z" fill="#f59e0b"/>
-  <path d="M23 57c0-9 5-14 12-14h5c6 2 9 7 9 14Z" fill="#0f172a"/>
-  <path d="M33 35h7v9c-2 3-5 3-7 1Z" fill="#99f6e4"/>
-  <g transform="rotate(-13 37 25)">
-    <path d="M29 22c-5-1-8-4-10-9 5 1 9 4 12 8Z" fill="#5eead4"/>
-    <path d="M28 23c-1-7 4-12 11-12 6 0 11 3 12 9 0 3 1 4 2 5 1 1 0 2-1 3 0 5-3 8-8 10-4 1-9 0-12-2-4-3-5-8-4-13Z" fill="#ccfbf1"/>
-    <path d="M28 21c-2-7 2-12 9-13 6 0 11 2 13 7-4-1-8 0-11 3-4-2-7-1-11 3Z" fill="#0f766e"/>
-    <path d="M42 21q2 2 4 0" fill="none" stroke="#0f172a" stroke-width="1.4" stroke-linecap="round"/>
-    <ellipse cx="46" cy="27" rx="1.2" ry="1.5" fill="#0f766e"/>
+  <path d="M8 51C14 57 24 58 30 55C38 51 45 57 55 53" fill="none" stroke="#99f6e4" stroke-width="1.6" stroke-linecap="round" opacity="0.28"/>
+  <circle cx="10" cy="52" r="1.5" fill="#5eead4" opacity="0.64"/>
+  <circle cx="51" cy="54" r="1.5" fill="#5eead4" opacity="0.64"/>
+
+  <!-- 小尺寸优先保留虫翼、尖耳和完整身体的剪影 -->
+  <path d="M29 39C23 31 17 27 11 29C13 35 18 39 26 42Z" fill="#5eead4" fill-opacity="0.42" stroke="#99f6e4" stroke-width="1.3"/>
+  <path d="M35 38C41 31 47 27 53 29C51 35 46 39 38 42Z" fill="#5eead4" fill-opacity="0.34" stroke="#99f6e4" stroke-width="1.3"/>
+  <path d="M27 42C20 41 15 45 13 50C19 52 24 49 29 46Z" fill="#2dd4bf" fill-opacity="0.36" stroke="#5eead4" stroke-width="1.2"/>
+  <path d="M37 42C44 41 49 45 51 50C45 52 40 49 35 46Z" fill="#2dd4bf" fill-opacity="0.30" stroke="#5eead4" stroke-width="1.2"/>
+  <path d="M28 37C24 41 22 46 23 51C27 48 30 45 32 42Z" fill="#14b8a6"/>
+  <path d="M36 39C41 43 45 48 44 52C40 49 37 46 35 43Z" fill="#0f766e"/>
+  <path d="M28 44C25 48 23 51 22 54" fill="none" stroke="#99f6e4" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M22 54C19 55 18 57 20 58H25C26 56 24 55 22 54Z" fill="#5eead4"/>
+  <path d="M36 45C40 48 44 50 47 51" fill="none" stroke="#5eead4" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M47 51C50 51 52 53 51 55L45 56C43 54 44 52 47 51Z" fill="#2dd4bf"/>
+  <path d="M29 34C24 34 21 37 19 40" fill="none" stroke="#2dd4bf" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="19" cy="41" r="1.8" fill="#ccfbf1"/>
+  <path d="M28 30C25 34 25 39 28 43L33 47L39 44C42 39 40 34 37 31L33 29Z" fill="#0f172a"/>
+  <path d="m29 31 4 5 4-5 1 3-5 5-5-5Z" fill="#2dd4bf"/>
+
+  <!-- 小脸、尖耳与两片叶冠 -->
+  <path d="M31 18C28 15 29 11 32 8C35 11 35 15 31 18Z" fill="#2dd4bf"/>
+  <path d="M35 17C35 13 38 10 42 9C42 12 40 15 35 17Z" fill="#5eead4"/>
+  <path d="M28 23C23 20 20 21 18 24C21 26 24 26 28 27Z" fill="#99f6e4"/>
+  <path d="M39 23C44 20 47 21 49 24C46 26 43 26 39 27Z" fill="#5eead4"/>
+  <path d="M28 20C31 17 38 17 41 21C43 26 41 31 38 34C33 37 28 34 26 30C25 27 25 23 28 20Z" fill="#ccfbf1"/>
+  <path d="M27 22C25 18 29 15 33 14C38 13 42 16 43 20C39 19 36 20 34 22C31 20 29 21 27 22Z" fill="#0f766e"/>
+  <path d="M36 24q2 2 4 0" fill="none" stroke="#0f172a" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M35 29q2 1 3 0" fill="none" stroke="#0f766e" stroke-width="1" stroke-linecap="round"/>
+
+  <!-- 简化任务牌，不含任何音符或键盘元素 -->
+  <path d="M38 34C41 33 44 31 46 29" fill="none" stroke="#5eead4" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="46" cy="29" r="1.8" fill="#ccfbf1"/>
+  <g transform="rotate(8 50 35)">
+    <rect x="45" y="28" width="11" height="15" rx="3" fill="#ccfbf1" stroke="#5eead4" stroke-width="1.4"/>
+    <path d="m47.5 33 1.5 1.5 3-3.5" fill="none" stroke="#0f766e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M48 39h5" fill="none" stroke="#2dd4bf" stroke-width="1.2" stroke-linecap="round"/>
   </g>
-  <path d="M30 40q8 6 17-1l3 4q-11 8-22 1Z" fill="#2dd4bf"/>
-  <g transform="rotate(-10 44 51)">
-    <rect x="31" y="47" width="27" height="8" rx="3" fill="#0f766e"/>
-    <rect x="34" y="49" width="4" height="4" rx="1" fill="#99f6e4"/>
-    <rect x="39" y="49" width="4" height="4" rx="1" fill="#ccfbf1"/>
-    <rect x="44" y="49" width="4" height="4" rx="1" fill="#5eead4"/>
-    <rect x="49" y="49" width="4" height="4" rx="1" fill="#f59e0b"/>
-  </g>
-  <path d="M43 43c5 2 8 5 11 8" fill="none" stroke="#5eead4" stroke-width="5" stroke-linecap="round"/>
-  <circle cx="55" cy="52" r="3" fill="#ccfbf1"/>
-  <path d="M51 39c2-2 4-4 7-5" fill="none" stroke="#99f6e4" stroke-width="1.5" stroke-linecap="round" opacity="0.72"/>
 </svg>

@@ -1,33 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot 单色符号</title>
-  <desc id="desc">仅使用深墨蓝色块与负形闭眼的单色演奏精灵。</desc>
+  <desc id="desc">仅使用深墨蓝色块与负形细节的单色虫翼任务精灵。</desc>
   <defs>
-    <mask id="pianist">
+    <mask id="elf">
       <rect width="256" height="256" fill="#000000"/>
-      <path d="M34 174C22 104 76 38 156 34" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
-      <path d="M48 222c58 34 142 8 174-54" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
-      <circle cx="42" cy="128" r="6" fill="#ffffff"/>
-      <circle cx="176" cy="34" r="5" fill="#ffffff"/>
-      <circle cx="220" cy="166" r="6" fill="#ffffff"/>
-      <path d="M82 224c-34-18-44-54-27-86 8 22 25 31 43 23-7 27 9 43 34 43Z" fill="#ffffff"/>
-      <path d="M129 169c-28-19-40-45-34-77" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
-      <circle cx="96" cy="82" r="12" fill="#ffffff"/>
-      <path d="m88 62 3-9 5 8 9-2-6 7 5 7-9-1-5 8-1-9-9-2 8-4Z" fill="#ffffff"/>
-      <path d="M91 226c-2-37 19-65 53-70l24 3c27 8 43 31 44 67Z" fill="#ffffff"/>
-      <path d="M133 145h28v28c-7 11-20 12-28 2Z" fill="#ffffff"/>
-      <g transform="rotate(-13 151 91)">
-        <path d="M119 88c-19-2-34-15-39-34 20 5 35 15 46 29Z" fill="#ffffff"/>
-        <path d="M112 90c-2-27 15-47 42-49 24-2 43 12 47 34 2 10 3 17 8 21 3 3 1 8-4 9-1 18-12 33-29 39-17 6-35 2-47-9-14-12-18-29-17-45Z" fill="#ffffff"/>
-        <path d="M166 84q9 7 18 0" fill="none" stroke="#000000" stroke-width="4" stroke-linecap="round"/>
-        <ellipse cx="184" cy="106" rx="4" ry="5" fill="#000000"/>
+      <g fill="#ffffff" stroke="#ffffff" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M31 192C49 211 76 219 104 211C133 202 150 219 181 220C199 220 215 213 227 200" fill="none" stroke-width="4"/>
+        <circle cx="38" cy="199" r="5" stroke="none"/>
+        <circle cx="96" cy="212" r="5" stroke="none"/>
+        <circle cx="186" cy="219" r="5" stroke="none"/>
+        <circle cx="211" cy="61" r="4" stroke="none"/>
+        <path d="M128 137C108 111 83 91 54 91C58 113 82 137 121 151Z" stroke="none"/>
+        <path d="M142 135C162 106 188 86 216 89C209 115 183 139 149 151Z" stroke="none"/>
+        <path d="M121 149C93 146 70 158 64 181C90 188 113 174 132 160Z" stroke="none"/>
+        <path d="M145 148C173 144 197 155 204 178C178 186 155 174 137 160Z" stroke="none"/>
+        <path d="M120 151C109 166 104 187 110 207C124 196 135 181 139 163Z" stroke="none"/>
+        <path d="M140 160C153 176 166 192 163 210C148 201 137 185 132 166Z" stroke="none"/>
+        <path d="M122 169C111 184 103 197 97 207" fill="none" stroke-width="8"/>
+        <path d="M97 207C91 210 88 216 93 219L108 219C111 215 105 210 101 208Z" stroke="none"/>
+        <path d="M148 174C158 184 170 191 181 195" fill="none" stroke-width="9"/>
+        <path d="M181 195C188 195 194 199 193 205L177 208C173 204 176 199 181 195Z" stroke="none"/>
+        <path d="M117 132C101 132 91 140 83 150" fill="none" stroke-width="11"/>
+        <circle cx="80" cy="153" r="6" stroke="none"/>
+        <path d="M119 121C108 132 108 151 117 166L135 181L156 174C166 154 159 133 147 122L134 115Z" stroke="none"/>
+        <path d="M124 55C114 47 114 36 124 27C132 36 133 46 124 55Z" stroke="none"/>
+        <path d="M137 52C136 40 144 32 155 30C158 41 151 50 137 52Z" stroke="none"/>
+        <path d="M112 78C100 71 88 73 83 84C94 87 104 88 115 90Z" stroke="none"/>
+        <path d="M151 79C161 70 172 71 178 80C168 84 160 87 151 90Z" stroke="none"/>
+        <path d="M112 71C119 61 140 60 149 70C157 81 156 99 148 110C138 121 120 117 113 107C108 96 107 82 112 71Z" stroke="none"/>
+        <path d="M150 132C160 130 168 123 174 116" fill="none" stroke-width="11"/>
+        <circle cx="177" cy="113" r="6" stroke="none"/>
+        <rect x="173" y="82" width="34" height="44" rx="8" stroke="none" transform="rotate(8 190 105)"/>
       </g>
-      <path d="M119 157q31 24 65-2l12 17q-44 33-88 1Z" fill="#ffffff"/>
-      <g transform="rotate(-10 176 202)">
-        <rect x="124" y="188" width="108" height="30" rx="10" fill="#ffffff"/>
+      <g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M137 86q7 5 13-1" stroke-width="3.5"/>
+        <path d="M136 104q6 4 11-1" stroke-width="3"/>
+        <path d="m181 96 5 5 10-12" stroke-width="4"/>
+        <path d="M182 110h16" stroke-width="3"/>
       </g>
-      <path d="M174 170c19 9 33 20 43 32" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
-      <circle cx="219" cy="205" r="11" fill="#ffffff"/>
     </mask>
   </defs>
-  <rect width="256" height="256" fill="#0f172a" mask="url(#pianist)"/>
+  <rect width="256" height="256" fill="#0f172a" mask="url(#elf)"/>
 </svg>
