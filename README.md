@@ -77,7 +77,7 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 
 ## 数据保存在哪里
 
-- `taskpilot/config.toml`：项目配置；旧项目根目录 `.taskpilot.toml` 仍可读取。
+- `taskpilot/config.toml`：项目配置；默认或自定义任务目录都统一使用此路径。
 - `taskpilot/tasks.md`：你维护的不可变任务清单。
 - `taskpilot/tasks/`：复杂任务的独立说明文件；初始化时包含一个问候 Demo。
 - `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。

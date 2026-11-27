@@ -5,7 +5,7 @@
 - 请把本目录中的全部文件随项目一起提交到 Git 仓库，不要加入 `.gitignore`。这样不同电脑、不同分支工作区和不同 AI 工具才能通过同一远端队列协作。
 - 不要把业务文档、系统设计、源代码、构建产物或其他与任务编排无关的内容放入本目录。实施任务时，业务改动应写入项目对应的正式目录。
 - 其他 AI 工具在撰写文档、系统设计或代码前，应先阅读本目录的 `AGENTS.md`、`README.md`、`tasks.md` 和 `status.md`，避免忽略正在执行或已登记的任务；不得覆盖任务状态或执行档案。
-- `config.toml`（自定义工作目录时可能为仓库根目录 `.taskpilot.toml`）、`tasks.md`、`status.md`、`agents.toml` 和 `routing.toml` 是受管文件。任务只能按 `tasks.md` 的规则追加；状态由 TaskPilot 自动维护。
+- 项目配置固定为 `taskpilot/config.toml`；`tasks.md`、`status.md`、`agents.toml` 和 `routing.toml` 是受管文件。任务只能按 `tasks.md` 的规则追加；状态由 TaskPilot 自动维护。
 - 会话锁、临时索引和 Hook 散列位于 Git 本地目录 `.git/taskpilot/`，不属于本目录，也不会提交。
 
 卸载插件不会删除本目录。若确认不再使用 TaskPilot，可在完成或交接任务后单独删除整个工作目录，并提交该删除。

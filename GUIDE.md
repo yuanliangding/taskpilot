@@ -12,7 +12,7 @@ TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状�
 
 项目中的工作目录默认包含：
 
-- `taskpilot/config.toml`：项目配置；兼容旧项目根目录的 `.taskpilot.toml`。
+- `taskpilot/config.toml`：项目配置；默认或自定义任务目录都统一使用此路径。
 - `taskpilot/tasks.md`：你维护的不可变任务清单。
 - `taskpilot/tasks/`：复杂任务的独立说明文件；初始化时包含一个问候 Demo。
 - `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。
@@ -30,7 +30,7 @@ TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状�
 - 请将整个工作目录随项目提交并推送，不要加入 `.gitignore`。这是不同地点的 Agent 共享同一队列的前提。
 - 不得手工编辑 `status.md`，不得绕过领取握手或路由约束，也不得把业务文件放入工作目录。
 - `.git/taskpilot/` 保存会话锁、临时索引和 Hook 散列，仅存在本地，不会提交。
-- 自定义 `--tasks` 目录时，配置仍放在仓库根目录 `.taskpilot.toml`，以便精灵核心发现自定义工作目录；默认 `taskpilot/` 则使用 `taskpilot/config.toml`。
+- 自定义 `--tasks` 目录时，配置仍统一放在 `taskpilot/config.toml`；任务、状态和执行档案放在指定目录，并在该目录生成 `README.md` 与 `AGENTS.md`。
 
 ## 安装、升级与卸载
 
@@ -136,7 +136,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## 第一次使用
 
-启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `taskpilot/config.toml`（或旧 `.taskpilot.toml`）中配置的 remote。
+启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。
 
 ### 自动初始化
 

@@ -77,7 +77,7 @@ For a complex task, write the full description in a standalone file and keep onl
 
 ## Where the Data Lives
 
-- `taskpilot/config.toml`: project configuration; legacy root-level `.taskpilot.toml` files remain readable.
+- `taskpilot/config.toml`: project configuration; both default and custom task directories use this path.
 - `taskpilot/tasks.md`: the immutable task list maintained by you.
 - `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
 - `taskpilot/status.md`: status and execution records maintained by TaskPilot.

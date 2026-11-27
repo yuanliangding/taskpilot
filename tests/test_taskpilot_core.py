@@ -18,6 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "scripts" / "task_runner.py"
+OLD_CONFIG_NAME = ".taskpilot.toml"
 SPEC = importlib.util.spec_from_file_location("taskpilot_core", CORE)
 assert SPEC is not None and SPEC.loader is not None
 core = importlib.util.module_from_spec(SPEC)
@@ -237,20 +238,20 @@ class TestFormats:
             ("TASK-0001", detail.read_text(encoding="utf-8").strip())
         ]
         assert (tmp_path / core.DEFAULT_CONFIG).is_file()
-        assert not (tmp_path / core.LEGACY_CONFIG_NAME).exists()
+        assert not (tmp_path / OLD_CONFIG_NAME).exists()
         assert "本目录只供 **TaskPilot Agent任务精灵** 使用" in (tmp_path / "taskpilot/README.md").read_text(encoding="utf-8")
         assert "AI 工具必读" in (tmp_path / "taskpilot/AGENTS.md").read_text(encoding="utf-8")
 
-    def test_legacy_root_config_remains_supported(self, tmp_path: Path) -> None:
+    def test_legacy_root_config_is_not_supported(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
         template = (ROOT / "templates" / "taskpilot.toml").read_text(encoding="utf-8")
-        legacy = tmp_path / core.LEGACY_CONFIG_NAME
-        legacy.write_text(template, encoding="utf-8")
+        (tmp_path / OLD_CONFIG_NAME).write_text(template, encoding="utf-8")
 
-        config = core.Config.load(tmp_path)
+        with pytest.raises(core.TaskPilotError, match="缺少配置") as error:
+            core.Config.load(tmp_path)
 
-        assert config.config_path == legacy
-        assert config.tasks == tmp_path / core.DEFAULT_TASKS
+        assert error.value.code == "config.missing"
+        assert core.DEFAULT_CONFIG in str(error.value)
 
     def test_custom_root_paths_preserve_project_instructions(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
@@ -261,12 +262,15 @@ class TestFormats:
 
         core.init_project(args(tmp_path, "init", tasks="tasks.md", status="status.md"))
 
-        assert (tmp_path / core.LEGACY_CONFIG_NAME).is_file()
+        assert (tmp_path / core.DEFAULT_CONFIG).is_file()
+        assert not (tmp_path / OLD_CONFIG_NAME).exists()
         assert (tmp_path / "tasks.md").is_file()
         assert readme.read_text(encoding="utf-8") == "project readme"
         assert agents.read_text(encoding="utf-8") == "project agents"
         (tmp_path / ".gitignore").write_text("README.md\nAGENTS.md\n", encoding="utf-8")
-        core._require_trackable(core.Config.load(tmp_path), core.Git(tmp_path))
+        config = core.Config.load(tmp_path)
+        assert config.config_path == tmp_path / core.DEFAULT_CONFIG
+        core._require_trackable(config, core.Git(tmp_path))
 
     def test_init_refuses_overwrite(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
@@ -274,37 +278,15 @@ class TestFormats:
         with pytest.raises(core.TaskPilotError, match="拒绝覆盖"):
             core.init_project(args(tmp_path, "init"))
 
-    def test_default_init_refuses_existing_legacy_config(self, tmp_path: Path) -> None:
+    def test_init_refuses_symlinked_config(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
-        core.init_project(args(tmp_path, "init"))
-
-        with pytest.raises(core.TaskPilotError, match="拒绝覆盖已有配置") as error:
-            core.init_project(args(
-                tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
-            ))
-
-        assert core.LEGACY_CONFIG_NAME in str(error.value)
-        assert not (tmp_path / core.DEFAULT_CONFIG).exists()
-
-    def test_custom_init_refuses_existing_default_config(self, tmp_path: Path) -> None:
-        git(tmp_path, "init")
-        core.init_project(args(
-            tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
-        ))
-
-        with pytest.raises(core.TaskPilotError, match="拒绝覆盖已有配置") as error:
-            core.init_project(args(tmp_path, "init"))
-
-        assert core.DEFAULT_CONFIG in str(error.value)
-        assert not (tmp_path / core.LEGACY_CONFIG_NAME).exists()
-
-    def test_init_refuses_symlinked_alternate_config(self, tmp_path: Path) -> None:
-        git(tmp_path, "init")
-        target = tmp_path / "legacy-config"
+        target = tmp_path / "external-config"
         target.write_text("keep", encoding="utf-8")
-        (tmp_path / core.LEGACY_CONFIG_NAME).symlink_to(target)
+        config_path = tmp_path / core.DEFAULT_CONFIG
+        config_path.parent.mkdir()
+        config_path.symlink_to(target)
 
-        with pytest.raises(core.TaskPilotError, match=core.LEGACY_CONFIG_NAME):
+        with pytest.raises(core.TaskPilotError, match="拒绝覆盖"):
             core.init_project(args(
                 tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
             ))
@@ -518,7 +500,8 @@ class TestLifecycle:
         result = core.init_project(args(repo, "init", commit=True))
 
         assert result["committed"] == "true" and result["pushed"] == "true"
-        assert (repo / core.LEGACY_CONFIG_NAME).is_file()
+        assert (repo / core.DEFAULT_CONFIG).is_file()
+        assert not (repo / OLD_CONFIG_NAME).exists()
         assert (repo / "docs/tasks/tasks.md").is_file()
         assert (repo / "docs/tasks/tasks/TASK-0001.md").is_file()
         assert (repo / "docs/tasks/agents.toml").is_file()
@@ -544,7 +527,7 @@ class TestLifecycle:
             git(repo, "add", "dirty.txt")
         with pytest.raises(core.TaskPilotError, match="不干净"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
+        assert not (repo / OLD_CONFIG_NAME).exists()
 
     def test_init_commit_requires_origin_upstream(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -556,7 +539,7 @@ class TestLifecycle:
         commit(repo, "test: seed")
         with pytest.raises(core.TaskPilotError, match="origin"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
+        assert not (repo / OLD_CONFIG_NAME).exists()
 
     def test_init_commit_rejects_existing_post_commit_hook(self, tmp_path: Path) -> None:
         bare = tmp_path / "remote.git"
@@ -579,7 +562,7 @@ class TestLifecycle:
 
         with pytest.raises(core.TaskPilotError, match="post-commit"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
+        assert not (repo / OLD_CONFIG_NAME).exists()
 
     def test_init_commit_rejects_unpushed_local_commits(self, tmp_path: Path) -> None:
         bare = tmp_path / "remote.git"
@@ -601,7 +584,7 @@ class TestLifecycle:
 
         with pytest.raises(core.TaskPilotError, match="尚未推送"):
             core.init_project(args(repo, "init", commit=True))
-        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
+        assert not (repo / OLD_CONFIG_NAME).exists()
         assert git(bare, "rev-parse", "main") != git(repo, "rev-parse", "HEAD")
 
     @pytest.mark.parametrize("failed_command", ["add", "commit"])
@@ -610,7 +593,7 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.DEFAULT_CONFIG, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
             "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
@@ -628,7 +611,7 @@ class TestLifecycle:
         with pytest.raises(core.TaskPilotError, match="初始化提交失败"):
             core.init_project(args(repo, "init", commit=True))
         assert git(repo, "status", "--porcelain") == ""
-        assert not (repo / core.LEGACY_CONFIG_NAME).exists()
+        assert not (repo / OLD_CONFIG_NAME).exists()
         assert not (repo / "docs/tasks/agents.toml").exists()
         assert not (repo / "docs/tasks/tasks/TASK-0001.md").exists()
 
@@ -637,7 +620,7 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.DEFAULT_CONFIG, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
             "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
@@ -657,14 +640,16 @@ class TestLifecycle:
         assert "git push origin HEAD:refs/heads/main" in str(caught.value)
         assert git(repo, "status", "--porcelain") == ""
         assert "初始化 Agent任务精灵" in git(repo, "show", "-s", "--format=%B", "HEAD")
-        assert git(remote, "show", "main:.taskpilot.toml", check=False) == ""
+        assert git(repo, "show", f"HEAD:{core.DEFAULT_CONFIG}", check=False)
+        assert git(repo, "show", f"HEAD:{OLD_CONFIG_NAME}", check=False) == ""
+        assert git(remote, "show", f"main:{core.DEFAULT_CONFIG}", check=False) == ""
 
     def test_init_rebase_conflict_reports_safe_recovery(
         self, remote: Path, tmp_path: Path, monkeypatch
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.DEFAULT_CONFIG, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
             "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):
@@ -690,7 +675,7 @@ class TestLifecycle:
     ) -> None:
         repo = clone(remote, "worker", tmp_path)
         for name in (
-            core.LEGACY_CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            core.DEFAULT_CONFIG, "docs/tasks/tasks.md", "docs/tasks/status.md",
             "docs/tasks/agents.toml", "docs/tasks/routing.toml",
             "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
         ):

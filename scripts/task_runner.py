@@ -37,9 +37,7 @@ from task_routing import (  # noqa: E402
     route_digest,
 )
 
-CONFIG_NAME = "config.toml"
-LEGACY_CONFIG_NAME = ".taskpilot.toml"
-DEFAULT_CONFIG = f"taskpilot/{CONFIG_NAME}"
+DEFAULT_CONFIG = "taskpilot/config.toml"
 DEFAULT_TASKS = "taskpilot/tasks.md"
 DEFAULT_STATUS = "taskpilot/status.md"
 DEFAULT_TASK_DETAIL = "tasks/TASK-0001.md"
@@ -87,14 +85,10 @@ class Config:
     @classmethod
     def load(cls, root: Path) -> Config:
         path = root / DEFAULT_CONFIG
-        if not path.is_file():
-            path = root / LEGACY_CONFIG_NAME
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
-            raise TaskPilotError(
-                "config.missing", f"缺少配置：{DEFAULT_CONFIG}（兼容旧配置 {LEGACY_CONFIG_NAME}）"
-            ) from exc
+            raise TaskPilotError("config.missing", f"缺少配置：{DEFAULT_CONFIG}") from exc
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise TaskPilotError("config.invalid", f"配置无法读取：{exc}") from exc
         if data.get("version") != 1:
@@ -852,11 +846,7 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     agents = _inside(root, getattr(args, "agents", str(sidecar / "agents.toml")), "agents")
     routing = _inside(root, getattr(args, "routing", str(sidecar / "routing.toml")), "routing")
     detail = _inside(tasks.parent, DEFAULT_TASK_DETAIL, "task_detail")
-    sidecar_path = Path(DEFAULT_TASKS).parent
-    config_path = root / DEFAULT_CONFIG if sidecar == sidecar_path else root / LEGACY_CONFIG_NAME
-    alternate = root / (LEGACY_CONFIG_NAME if config_path == root / DEFAULT_CONFIG else DEFAULT_CONFIG)
-    if alternate.exists() or alternate.is_symlink():
-        raise TaskPilotError("init.exists", f"拒绝覆盖已有配置：{alternate.relative_to(root)}")
+    config_path = root / DEFAULT_CONFIG
     template = Path(__file__).resolve().parents[1] / "templates"
     targets = [config_path, tasks, status, agents, routing, detail]
     contents = [

@@ -12,7 +12,7 @@ The TaskPilot core handles four things: reading tasks, filtering routes, publish
 
 The project working directory contains by default:
 
-- `taskpilot/config.toml`: project configuration; legacy root-level `.taskpilot.toml` files remain supported.
+- `taskpilot/config.toml`: project configuration; both default and custom task directories use this path.
 - `taskpilot/tasks.md`: the immutable task list maintained by you.
 - `taskpilot/tasks/`: standalone descriptions for complex tasks; initialization includes a greeting demo.
 - `taskpilot/status.md`: status and execution records maintained by TaskPilot.
@@ -30,7 +30,7 @@ Tasks advance in file order. The core first registers candidate executors, then 
 - Commit and push the entire workspace with the project; do not add it to `.gitignore`. This is required for agents in different locations to share one queue.
 - Do not edit `status.md` manually, bypass the claim handshake or routing constraints, or place business files in the workspace.
 - `.git/taskpilot/` contains local session locks, temporary indexes, and hook hashes. It is never committed.
-- With a custom `--tasks` directory, configuration remains at the repository root as `.taskpilot.toml` so the core can discover the custom workspace. The default `taskpilot/` workspace uses `taskpilot/config.toml`.
+- With a custom `--tasks` directory, configuration still lives at `taskpilot/config.toml`. Tasks, status, and agent profiles are placed in the selected directory, where `README.md` and `AGENTS.md` are also generated.
 
 ## Installation, Upgrade, and Uninstall
 
@@ -136,7 +136,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## First Use
 
-Before starting, make sure the current branch is not detached, Git author identity is configured, the working tree is clean, and no merge, rebase, or cherry-pick is in progress. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml` (or legacy `.taskpilot.toml`).
+Before starting, make sure the current branch is not detached, Git author identity is configured, the working tree is clean, and no merge, rebase, or cherry-pick is in progress. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml`.
 
 ### Automatic Initialization
 

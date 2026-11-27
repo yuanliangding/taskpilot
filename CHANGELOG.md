@@ -19,7 +19,7 @@
 ### Changed
 
 - Qoder 默认安装作用域改为 `project`；显式 `user` 作用域会提示全局可见，检测到旧 `user` 安装时也会警告且不自动删除。
-- 新项目默认配置移入 `taskpilot/config.toml`，继续兼容根目录 `.taskpilot.toml`。
+- 项目配置统一使用 `taskpilot/config.toml`，自定义任务目录也不再使用根目录 `.taskpilot.toml`。
 - 卸载会清理未活动的受管 Hook、会话与临时索引；活动或无法确认的运行态保留并提示。
 - Cursor 卸载支持清理手动删除安装文件后剩余的有效回执和空目录。
 - Cursor 卸载允许清理任一版本的有效受管回执；Qoder 未安装时返回 `not-installed`。
@@ -29,6 +29,7 @@
 
 ### Removed
 
+- 移除根目录 `.taskpilot.toml` 配置读取与生成逻辑。
 - 移除独立项目不再需要的 MIGRATION 抽取与迁移文档。
 - 移除 TaskPilot 自身开发队列的配置与运行数据。
 
