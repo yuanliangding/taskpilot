@@ -7,7 +7,7 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 默认动作：
 
-- 无参数或 `start`：未初始化时自动执行 `init --commit`；若存在停止信号先执行 `resume`，再激活并循环执行未完成任务。
+- 无参数或 `start`：未初始化时自动执行 `init --commit`，仅提交初始文件并保留无关改动；若存在停止信号先执行 `resume`，再激活并循环执行未完成任务。
 - `status`：只读显示队列与 Git 状态。
 - `stop`：执行 `stop` 发布停止信号；无进行中任务时继续 `deactivate`，有进行中任务时等待其完成。
 - `resume`：仅恢复已初始化项目；执行 `resume` 清除停止信号，再激活并循环执行。未初始化时报告尚未初始化，不修改项目。

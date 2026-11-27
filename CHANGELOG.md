@@ -20,6 +20,7 @@
 
 ### Changed
 
+- 启动不再要求整个工作区干净：TaskPilot 托管文件必须干净，无关改动可保留；远端已更新且工作区有改动时仍暂停同步，避免覆盖现场。
 - Qoder 默认安装作用域改为 `project`；显式 `user` 作用域会提示全局可见，检测到旧 `user` 安装时也会警告且不自动删除。
 - 项目配置统一使用 `taskpilot/config.toml`，自定义任务目录也不再使用根目录 `.taskpilot.toml`。
 - 卸载会清理未活动的受管 Hook、会话与临时索引；活动或无法确认的运行态保留并提示。
@@ -28,6 +29,10 @@
 - `tasks.md` 与 `status.md` 默认使用 Markdown 表格，同时兼容旧行格式。
 - 双宿主插件显示名统一为“Agent任务精灵”。
 - Cursor 源码安装排除根目录自用任务配置与队列数据。
+
+### Fixed
+
+- Windows 下受管 `post-commit` Hook 改用 `/bin/sh` 启动 Python，避免绝对解释器路径无法执行；恢复活动会话时会安全刷新仍受管的旧版 Hook。
 
 ### Removed
 

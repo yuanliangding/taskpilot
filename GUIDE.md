@@ -39,7 +39,7 @@ TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状�
 - Bash、`curl`、Git、Python 3.11+
 - 已安装 Qoder 或 Cursor
 
-Git 分支、upstream、作者身份和干净工作区是**启动任务**前的运行条件，不是安装插件本身的条件。
+Git 分支、upstream、作者身份和干净的 TaskPilot 托管文件是**启动任务**前的运行条件，不是安装插件本身的条件；与 TaskPilot 无关的工作区改动可以保留。
 
 ### 一键安装
 
@@ -136,11 +136,11 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## 第一次使用
 
-启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。
+启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、TaskPilot 托管文件没有未提交改动，且没有进行中的 merge / rebase / cherry-pick。与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。若远端已更新且工作区有改动，TaskPilot 会暂停拉取，避免覆盖现场。
 
 ### 自动初始化
 
-在 Qoder 或 Cursor 对话中执行 `/taskpilot start`。如果项目尚未初始化，任务精灵会自动执行 `init --commit`：创建配置、任务、状态、路由文件和问候 Demo，仅提交这些初始文件并推送到 `origin`，然后继续启动。
+在 Qoder 或 Cursor 对话中执行 `/taskpilot start`。如果项目尚未初始化，任务精灵会自动执行 `init --commit`：创建配置、任务、状态、路由文件和问候 Demo，仅提交这些初始文件并推送到 `origin`，然后继续启动。无关的已修改、已暂存或未跟踪文件会原样保留，不会被代提交、stash 或清理。
 
 若初始化提交成功但推送失败，本地提交会保留；按错误提示中的 `git push` 命令重试后，再执行 `/taskpilot start`。
 
@@ -152,9 +152,9 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-会创建 `taskpilot/config.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml`、`taskpilot/routing.toml`、`taskpilot/README.md`、`taskpilot/AGENTS.md` 和 `taskpilot/tasks/TASK-0001.md`，并自动提交推送。新项目的任务表格会预置一条引用独立说明文件的问候示例任务，无需修改任何文件。
+会创建 `taskpilot/config.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml`、`taskpilot/routing.toml`、`taskpilot/README.md`、`taskpilot/AGENTS.md` 和 `taskpilot/tasks/TASK-0001.md`，并自动提交推送。提交只包含这些初始文件，无关改动和暂存内容会保留。新项目的任务表格会预置一条引用独立说明文件的问候示例任务，无需修改任何文件。
 
-只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
+只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交；托管文件尚未提交推送前不会启动远端队列。
 
 ## 任务文件格式
 
@@ -188,7 +188,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 
 | 对话命令 | 作用 |
 | --- | --- |
-| `/taskpilot start` | 启动或继续队列；未初始化时自动创建并提交推送，停止状态下会先恢复 |
+| `/taskpilot start` | 启动或继续队列；未初始化时自动创建并仅提交推送初始文件，停止状态下会先恢复 |
 | `/taskpilot status` | 只读查看分支、工作区、停止信号和任务计数 |
 | `/taskpilot stop` | 发布停止信号，不再开始新任务；空闲时同时停用会话 |
 | `/taskpilot resume` | 恢复已初始化且处于停止状态的队列；未初始化时不会自动创建项目 |
@@ -397,7 +397,7 @@ TaskPilot 不会：
 - 在登记或认领推送失败后开始实施；
 - 打印远端 URL 或把凭据写入日志。
 
-工作区不干净、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝。冲突现场会原样保留。
+TaskPilot 托管文件有未提交改动、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝；无关工作区改动不会被当作阻断。若远端已更新且工作区有改动，同步会暂停，冲突现场和无关改动都会原样保留。
 
 ## 常见问题
 

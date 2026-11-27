@@ -16,8 +16,8 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则；读取 `taskpilot/config.toml`，并读取其中配置的任务目录说明文件及 `tasks.md`、`status.md`（若存在）。
 2. 执行 `status`。缺少 `taskpilot/config.toml` 时先不修改项目；`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化。
-3. 自动初始化前确认：工作区干净、当前分支不是 detached HEAD、已跟踪 `origin` upstream、没有尚未推送的本地提交、已配置 Git 作者身份、没有进行中的 Git 操作，也不存在 `post-commit` Hook。已初始化项目启动前确认工作区干净、分支与 Git 状态正常，并跟踪配置的 remote。不代用户处理这些阻断。
-4. 配置缺失且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；成功后重新执行 `status`。
+3. 自动初始化前确认：当前分支不是 detached HEAD、已跟踪 `origin` upstream、没有尚未推送的本地提交、已配置 Git 作者身份、没有进行中的 Git 操作，也不存在 `post-commit` Hook。已初始化项目启动前确认分支与 Git 状态正常，并跟踪配置的 remote。TaskPilot 托管文件必须没有未提交改动；与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。不代用户 stash、提交或清理这些阻断。
+4. 配置缺失且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；只提交初始文件，不代提交无关改动。成功后重新执行 `status`。若远端已更新且工作区仍有改动，同步会暂停以避免覆盖现场。
 5. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数或 `start` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，然后进入循环。
 
 ## 启动、停止与恢复

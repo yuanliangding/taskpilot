@@ -48,7 +48,7 @@ Run the following in a Qoder or Cursor conversation:
 /taskpilot start
 ```
 
-If the project is not initialized, Agent Task Spirit creates the configuration, task, status, and routing files plus the greeting demo, commits and pushes them to `origin`, and then continues startup. Automatic initialization is rejected when unpushed commits or a `post-commit` hook already exist, preventing unrelated publication or project logic from running.
+If the project is not initialized, Agent Task Spirit creates the configuration, task, status, and routing files plus the greeting demo, commits only those initial files, pushes them to `origin`, and then continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed or cleaned automatically. Automatic initialization is still rejected when unpushed commits or a `post-commit` hook already exist, preventing unrelated publication or project logic from running. Synchronization also pauses when the remote has advanced and the worktree has changes, avoiding overwrites.
 
 ### 3. Stop and Resume
 

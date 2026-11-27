@@ -136,11 +136,11 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## First Use
 
-Before starting, make sure the current branch is not detached, Git author identity is configured, the working tree is clean, and no merge, rebase, or cherry-pick is in progress. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml`.
+Before starting, make sure the current branch is not detached, Git author identity is configured, TaskPilot-managed files have no uncommitted changes, and no merge, rebase, or cherry-pick is in progress. Unrelated modified, staged, or untracked files may remain. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml`. If the remote has advanced while the worktree has changes, TaskPilot pauses pulling to avoid overwrites.
 
 ### Automatic Initialization
 
-Run `/taskpilot start` in a Qoder or Cursor conversation. If the project is not initialized, Agent Task Spirit runs `init --commit`: it creates the configuration, task, status, and routing files plus the greeting demo, commits only these initial files, pushes them to `origin`, and then continues startup.
+Run `/taskpilot start` in a Qoder or Cursor conversation. If the project is not initialized, Agent Task Spirit runs `init --commit`: it creates the configuration, task, status, and routing files plus the greeting demo, commits only these initial files, pushes them to `origin`, and then continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed, stashed, or cleaned automatically.
 
 If the initialization commit succeeds but the push fails, the local commit is preserved. Retry the `git push` command shown in the error message, then run `/taskpilot start` again.
 
@@ -152,9 +152,9 @@ You can also run the following from the project root:
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-This creates `taskpilot/config.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, `taskpilot/routing.toml`, `taskpilot/README.md`, `taskpilot/AGENTS.md`, and `taskpilot/tasks/TASK-0001.md`, then commits and pushes automatically. New projects include a greeting example task that references a standalone description file and requires no file changes.
+This creates `taskpilot/config.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, `taskpilot/routing.toml`, `taskpilot/README.md`, `taskpilot/AGENTS.md`, and `taskpilot/tasks/TASK-0001.md`, then commits and pushes automatically. The commit includes only these initial files; unrelated changes and staged content are preserved. New projects include a greeting example task that references a standalone description file and requires no file changes.
 
-Running `init` without `--commit` only creates the files; you commit them yourself.
+Running `init` without `--commit` only creates the files; you commit them yourself. The remote queue does not start until managed files are committed and pushed.
 
 ## Task File Format
 
@@ -188,7 +188,7 @@ The description file can be a complete Markdown document with background, goals,
 
 | Conversation command | Purpose |
 | --- | --- |
-| `/taskpilot start` | Start or resume the queue; initializes, commits, and pushes when needed, and resumes first if stopped |
+| `/taskpilot start` | Start or resume the queue; initializes by committing and pushing only initial files, then resumes first if stopped |
 | `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
 | `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
 | `/taskpilot resume` | Resume an initialized, stopped queue; does not initialize a new project |
@@ -397,7 +397,7 @@ TaskPilot does not:
 - begin implementation after a registration or claim push fails;
 - print remote URLs or write credentials to logs.
 
-Startup is rejected when the working tree is dirty, HEAD is detached, an upstream is missing, or a Git operation is unfinished. Conflict artifacts are preserved as-is.
+Startup is rejected when TaskPilot-managed files have uncommitted changes, HEAD is detached, an upstream is missing, or a Git operation is unfinished; unrelated worktree changes are not blockers. If the remote has advanced while the worktree has changes, synchronization pauses and both conflict artifacts and unrelated changes are preserved as-is.
 
 ## FAQ
 

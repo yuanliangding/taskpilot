@@ -13,5 +13,6 @@ idle_minutes = 10
 poll_seconds = 60
 
 [policy]
+# Only TaskPilot-managed files must be clean; unrelated worktree changes are preserved.
 require_clean_worktree = true
 require_task_commit = true

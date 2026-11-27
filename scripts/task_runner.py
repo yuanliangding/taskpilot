@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -119,16 +120,29 @@ class Config:
         return cls(root, path, tasks, status, agents, routing, remote, idle, poll)
 
 
-def _require_trackable(config: Config, git: Git) -> None:
+def _managed_paths(config: Config, git: Git) -> list[Path]:
     paths = [config.config_path, config.tasks, config.status, *_task_detail_files(config.tasks)]
-    if config.agents.exists() or config.routing.exists():
-        paths.extend((config.agents, config.routing))
+    profiles = (config.agents, config.routing)
+    if any(path.exists() or git.tracked(path) for path in profiles):
+        paths.extend(profiles)
     if config.tasks.parent != config.root:
         for name in ("README.md", "AGENTS.md"):
             path = config.tasks.parent / name
-            if path.exists():
+            if path.exists() or git.tracked(path):
                 paths.append(path)
-    git.require_trackable(*paths)
+    return paths
+
+
+def _require_trackable(config: Config, git: Git) -> None:
+    git.require_trackable(*_managed_paths(config, git))
+
+
+def _require_managed_clean(config: Config, git: Git) -> None:
+    dirty = git.dirty_paths(*_managed_paths(config, git))
+    if dirty:
+        raise TaskPilotError(
+            "worktree.managed_dirty", f"TaskPilot 托管文件有未提交改动：{', '.join(dirty)}", 3
+        )
 
 
 @dataclass(frozen=True)
@@ -442,17 +456,28 @@ class Git:
     ) -> str:
         process = subprocess.run(
             ["git", "-C", str(self.root), *args],
-            input=input_text, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            env={**os.environ, **(env or {})}, check=False,
+            input=input_text.encode("utf-8") if input_text is not None else None,
+            capture_output=True, text=False, env={**os.environ, **(env or {})}, check=False,
         )
+        stdout = process.stdout.decode("utf-8", errors="replace")
+        stderr = process.stderr.decode("utf-8", errors="replace")
         if check and process.returncode:
-            detail = (process.stderr or process.stdout).strip()
+            detail = (stderr or stdout).strip()
             detail = URL.sub("<remote>", detail)
             raise TaskPilotError("git.command", f"Git 操作失败：{detail or args[0]}", 3)
-        return process.stdout.strip() if strip else process.stdout
+        return stdout.strip() if strip else stdout
 
     def clean(self) -> bool:
         return not self.run("status", "--porcelain", "--untracked-files=normal")
+
+    def dirty_paths(self, *paths: Path) -> list[str]:
+        if not paths:
+            return []
+        relative = [path.relative_to(self.root).as_posix() for path in paths]
+        output = self.run(
+            "status", "--porcelain=v1", "--untracked-files=all", "--", *relative, strip=False
+        )
+        return [line[3:] for line in output.splitlines() if line.strip()]
 
     def require_clean(self) -> None:
         if not self.clean():
@@ -467,6 +492,10 @@ class Git:
             if self.ignored(path):
                 relative = path.relative_to(self.root).as_posix()
                 raise TaskPilotError("paths.ignored", f"任务路径被 Git 忽略：{relative}", 3)
+
+    def tracked(self, path: Path) -> bool:
+        relative = path.relative_to(self.root).as_posix()
+        return bool(self.run("ls-files", "--error-unmatch", "--", relative, check=False))
 
     def require_ready(self, *, allow_dirty: bool = False) -> None:
         if not allow_dirty:
@@ -494,15 +523,35 @@ class Git:
             )
         return upstream
 
-    def pull(self) -> None:
+    def pull(self, *, allow_dirty: bool = False) -> None:
+        if not allow_dirty:
+            self.require_clean()
+            self.run("pull", "--rebase")
+            return
+        upstream = self.run(
+            "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
+        )
+        if upstream:
+            _ahead, behind = map(
+                int, self.run("rev-list", "--left-right", "--count", f"HEAD...{upstream}").split()
+            )
+            if behind == 0:
+                return
+            if not self.clean():
+                raise TaskPilotError(
+                    "git.remote_advanced",
+                    "远端分支已更新且工作区有未提交改动；请先保存、提交或同步改动，避免覆盖现场",
+                    3,
+                )
         self.require_clean()
         self.run("pull", "--rebase")
 
-    def sync(self, config: Config) -> None:
+    def sync(self, config: Config, *, allow_dirty: bool = False) -> None:
         self.require_upstream(config)
-        self.require_clean()
+        if not allow_dirty:
+            self.require_clean()
         self.run("fetch", config.remote)
-        self.pull()
+        self.pull(allow_dirty=allow_dirty)
 
     def upstream_branch(self, config: Config) -> str:
         upstream = self.require_upstream(config)
@@ -707,16 +756,13 @@ def hook_path(root: Path, git: Git) -> Path:
 
 
 def hook_text(script: Path) -> str:
+    # Git for Windows cannot launch Python directly from an absolute shebang.
     interpreter = Path(sys.executable).resolve()
+    command = shlex.join((interpreter.as_posix(), script.as_posix(), "hook", "post-commit"))
     return (
-        f"#!{interpreter}\n{HOOK_MARKER}\n"
+        f"#!/bin/sh\n{HOOK_MARKER}\n"
         "# Author: TaskPilot contributors\n"
-        "import importlib.util\nimport sys\n"
-        f"spec = importlib.util.spec_from_file_location('_taskpilot_hook', {str(script)!r})\n"
-        "module = importlib.util.module_from_spec(spec)\n"
-        "sys.modules[spec.name] = module\n"
-        "spec.loader.exec_module(module)\n"
-        "raise SystemExit(module.run_hook())\n"
+        f"exec {command}\n"
     )
 
 
@@ -823,7 +869,7 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     commit = bool(getattr(args, "commit", False))
     if commit:
-        git.require_ready()
+        git.require_ready(allow_dirty=True)
         upstream = git.run(
             "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
         )
@@ -966,9 +1012,10 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     config = Config.load(root)
     git = Git(root)
-    git.require_ready()
+    git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
-    git.sync(config)
+    _require_managed_clean(config, git)
+    git.sync(config, allow_dirty=True)
     routing = _load_routing(config, parse_tasks(config.tasks))
     directory = state_dir(root, git)
     directory.mkdir(parents=True, exist_ok=True)
@@ -987,11 +1034,18 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
         elif config.agents.exists() or config.routing.exists():
             raise TaskPilotError("profile.changed", "旧会话缺少执行档案，请停用后重新激活", 3)
         path = hook_path(root, git)
+        script = Path(__file__).resolve()
         if path.exists() or path.is_symlink():
             if not managed_hook_matches(path, directory):
                 raise TaskPilotError("hook.modified", "post-commit Hook 已被修改，拒绝恢复", 3)
+            text = hook_text(script)
+            if path.read_text(encoding="utf-8") != text:
+                atomic_write(path, text, 0o755)
+                atomic_write(
+                    directory / "hook.sha256", hashlib.sha256(text.encode()).hexdigest() + "\n"
+                )
         else:
-            install_hook(root, git, Path(__file__).resolve(), directory)
+            install_hook(root, git, script, directory)
         return {"result": "active", "branch": git.branch(), "resumed": "true"}
     executor = executor_id()
     try:
@@ -1026,9 +1080,10 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
     if any(row.state == "进行中" for row in rows):
         raise TaskPilotError("task.in_progress", "仍有执行中任务，不能停用")
-    git.require_ready()
+    git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
-    git.sync(config)
+    _require_managed_clean(config, git)
+    git.sync(config, allow_dirty=True)
     session = require_session(directory)
     ready = [row for row in rows if row.state == "已就绪" and row.executor == session["executor"]]
     for row in ready:
@@ -1039,10 +1094,10 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
                 if not (item.task_id == registered.task_id
                         and item.executor == registered.executor and item.state == "已就绪")
             ],
+            allow_dirty=True,
         )
         if commit is None:
             raise TaskPilotError("task.contended", "撤回登记时远端持续更新，请重试", 4)
-    git.require_clean()
     remove_hook(root, git, directory)
     (directory / "runner.lock").unlink(missing_ok=True)
     (directory / "session.json").unlink(missing_ok=True)
@@ -1091,7 +1146,7 @@ def _publish_claim(
     config: Config, git: Git, rows: list[Status], message: str
 ) -> str | None:
     base = git.run("rev-parse", "HEAD")
-    return git.publish_status(config, render_status(rows), message, base)
+    return git.publish_status(config, render_status(rows), message, base, allow_dirty=True)
 
 
 def _claim_task(
@@ -1105,7 +1160,7 @@ def _claim_task(
     profile_name = routing.profile.name if routing is not None else None
     profile_digest = routing.profile_digest if routing is not None else None
     for _attempt in range(MAX_STATE_ATTEMPTS):
-        git.sync(config)
+        git.sync(config, allow_dirty=True)
         if git.stop_signal() == "stop":
             raise _StopRequested
         tasks = parse_tasks(config.tasks)
@@ -1183,9 +1238,10 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     directory = state_dir(root, git)
     session = require_session(directory)
-    git.require_ready()
+    git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
-    git.sync(config)
+    _require_managed_clean(config, git)
+    git.sync(config, allow_dirty=True)
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
     routing = _routing_for_session(config, tasks, session)
@@ -1238,9 +1294,10 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     directory = state_dir(root, git)
     session = require_session(directory)
-    git.require_ready()
+    git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
-    git.sync(config)
+    _require_managed_clean(config, git)
+    git.sync(config, allow_dirty=True)
     if args.task not in {task.task_id for task in parse_tasks(config.tasks)}:
         raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
     record = session.get("claims", {}).get(args.task)
@@ -1280,7 +1337,9 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
             if item == row else item for item in rows
         ]
 
-    commit = _cas_status(config, git, f"chore(tasks): 完成 {args.task}", finish)
+    commit = _cas_status(
+        config, git, f"chore(tasks): 完成 {args.task}", finish, allow_dirty=True
+    )
     if commit is None:
         raise TaskPilotError("task.contended", "完成状态同步失败，请重试", 4)
     session["claims"].pop(args.task, None)
@@ -1298,6 +1357,7 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
+    _require_managed_clean(config, git)
 
     def mark_failed(rows: list[Status]) -> list[Status]:
         tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
@@ -1336,6 +1396,7 @@ def release(args: argparse.Namespace) -> dict[str, Any]:
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
+    _require_managed_clean(config, git)
 
     def unlock(rows: list[Status]) -> list[Status]:
         owned = [
@@ -1367,9 +1428,10 @@ def retry(args: argparse.Namespace) -> dict[str, Any]:
     config = Config.load(root)
     git = Git(root)
     require_session(state_dir(root, git))
-    git.require_ready()
+    git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
-    git.sync(config)
+    _require_managed_clean(config, git)
+    git.sync(config, allow_dirty=True)
 
     def reset(rows: list[Status]) -> list[Status]:
         tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
@@ -1384,7 +1446,9 @@ def retry(args: argparse.Namespace) -> dict[str, Any]:
             for row in rows
         ]
 
-    commit = _cas_status(config, git, f"chore(tasks): 重试 {args.task}", reset)
+    commit = _cas_status(
+        config, git, f"chore(tasks): 重试 {args.task}", reset, allow_dirty=True
+    )
     if commit is None:
         raise TaskPilotError("task.contended", "重试状态同步失败，请重试", 4)
     return {"result": "retried", "task": args.task}
@@ -1402,10 +1466,11 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
         raise TaskPilotError("wait.minutes", "minutes 必须是 1..720 的整数")
     deadline = time.monotonic() + minutes * 60
     while True:
+        _require_managed_clean(config, git)
         git.run("fetch", config.remote)
         if git.stop_signal(upstream) == "stop":
             return {"result": "stopped"}
-        git.pull()
+        git.pull(allow_dirty=True)
         tasks = parse_tasks(config.tasks)
         rows = _rows_for(tasks, parse_status(config.status))
         routing = _routing_for_session(config, tasks, session)

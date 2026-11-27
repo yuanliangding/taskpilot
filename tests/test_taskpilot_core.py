@@ -513,21 +513,44 @@ class TestLifecycle:
         assert "初始化 Agent任务精灵" in git(repo, "show", "-s", "--format=%B", "HEAD")
         assert core.activate(args(repo, "activate"))["result"] == "active"
 
-    @pytest.mark.parametrize("staged", [False, True])
-    def test_init_commit_rejects_dirty_worktree(self, tmp_path: Path, staged: bool) -> None:
-        repo = tmp_path / "repo"
-        repo.mkdir()
-        git(repo, "init", "-b", "main")
-        git(repo, "config", "user.name", "TaskPilot Test")
-        git(repo, "config", "user.email", "taskpilot@example.invalid")
-        (repo / "README.md").write_text("seed\n", encoding="utf-8")
-        commit(repo, "test: seed")
-        (repo / "dirty.txt").write_text("keep\n", encoding="utf-8")
-        if staged:
+    @pytest.mark.parametrize("state", ["untracked", "staged", "modified"])
+    def test_init_commit_preserves_unrelated_dirty_worktree(
+        self, tmp_path: Path, state: str
+    ) -> None:
+        bare = tmp_path / "remote.git"
+        bare.mkdir()
+        git(bare, "init", "--bare")
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        seed = tmp_path / "seed"
+        seed.mkdir()
+        git(seed, "init", "-b", "main")
+        git(seed, "config", "user.name", "TaskPilot Test")
+        git(seed, "config", "user.email", "taskpilot@example.invalid")
+        (seed / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(seed, "test: seed")
+        git(seed, "remote", "add", "origin", str(bare))
+        git(seed, "push", "-u", "origin", "main")
+        repo = clone(bare, "worker", tmp_path)
+        dirty = repo / ("README.md" if state == "modified" else "dirty.txt")
+        dirty.write_text("keep\n", encoding="utf-8")
+        if state == "staged":
             git(repo, "add", "dirty.txt")
-        with pytest.raises(core.TaskPilotError, match="不干净"):
-            core.init_project(args(repo, "init", commit=True))
-        assert not (repo / OLD_CONFIG_NAME).exists()
+
+        result = core.init_project(args(repo, "init", commit=True))
+
+        assert result["committed"] == "true" and result["pushed"] == "true"
+        assert dirty.read_text(encoding="utf-8") == "keep\n"
+        if state == "modified":
+            assert git(repo, "show", "HEAD:README.md") == "seed"
+            assert git(repo, "status", "--porcelain") == "M README.md"
+        else:
+            assert git(repo, "show", "HEAD:dirty.txt", check=False) == ""
+            if state == "staged":
+                assert git(repo, "show", ":dirty.txt") == "keep"
+                assert git(repo, "status", "--porcelain") == "A  dirty.txt"
+            else:
+                assert git(repo, "status", "--porcelain") == "?? dirty.txt"
+        assert git(repo, "rev-parse", "HEAD") == git(bare, "rev-parse", "main")
 
     def test_init_commit_requires_origin_upstream(self, tmp_path: Path) -> None:
         repo = tmp_path / "repo"
@@ -700,6 +723,36 @@ class TestLifecycle:
         assert "do not commit" not in git(repo, "show", "HEAD:README.md")
         assert "do not commit" in git(repo, "show", ":README.md")
 
+    @pytest.mark.parametrize("staged", [False, True])
+    def test_claim_and_complete_preserve_unrelated_dirty_worktree(
+        self, remote: Path, tmp_path: Path, staged: bool
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        partial = repo / "partial.txt"
+        partial.write_text("keep me\n", encoding="utf-8")
+        if staged:
+            git(repo, "add", "partial.txt")
+        activate(repo)
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+        (repo / "result.txt").write_text("done\n", encoding="utf-8")
+        git(repo, "add", "result.txt")
+        git(
+            repo, "commit", "--only", "-m", "feat: complete first task",
+            "-m", "Taskpilot-Task: TASK-0001", "--", "result.txt",
+        )
+
+        result = core.complete(args(repo, "complete", task="TASK-0001", note="验证通过"))
+
+        assert result["result"] == "completed"
+        assert partial.read_text(encoding="utf-8") == "keep me\n"
+        if staged:
+            assert git(repo, "show", ":partial.txt") == "keep me"
+        else:
+            assert git(repo, "show", ":partial.txt", check=False) == ""
+        assert status_rows(repo)[0].state == "已完成"
+        assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+        assert partial.read_text(encoding="utf-8") == "keep me\n"
+
     def test_claim_business_commit_complete_and_idle(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
         activate(repo)
@@ -853,12 +906,65 @@ class TestLifecycle:
         assert not (repo / ".git/taskpilot/runner.lock").exists()
         assert not (repo / ".git/taskpilot/hook.sha256").exists()
 
-    def test_dirty_worktree_and_existing_hook_are_rejected(self, remote: Path, tmp_path: Path) -> None:
+    def test_activate_preserves_unrelated_dirty_worktree(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
         repo = clone(remote, "worker", tmp_path)
-        (repo / "dirty.txt").write_text("dirty\n", encoding="utf-8")
-        with pytest.raises(core.TaskPilotError, match="不干净"):
+        dirty = repo / "dirty.txt"
+        dirty.write_text("dirty\n", encoding="utf-8")
+
+        assert core.activate(args(repo, "activate"))["result"] == "active"
+
+        assert dirty.read_text(encoding="utf-8") == "dirty\n"
+        assert (repo / ".git/hooks/post-commit").is_file()
+
+    def test_activate_rejects_dirty_managed_file(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        tasks = repo / "docs/tasks/tasks.md"
+        tasks.write_text(tasks.read_text(encoding="utf-8") + "# local edit\n", encoding="utf-8")
+
+        with pytest.raises(core.TaskPilotError, match="托管文件"):
             activate(repo)
-        (repo / "dirty.txt").unlink()
+
+        assert not (repo / ".git/hooks/post-commit").exists()
+
+    def test_activate_rejects_deleted_managed_files(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for relative in (
+            "docs/tasks/README.md", "docs/tasks/AGENTS.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+        ):
+            path = repo / relative
+            content = path.read_bytes()
+            path.unlink()
+
+            with pytest.raises(core.TaskPilotError, match="托管文件"):
+                activate(repo)
+
+            path.write_bytes(content)
+
+    def test_dirty_worktree_blocks_remote_advance_without_overwrite(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        dirty = repo / "dirty.txt"
+        dirty.write_text("keep\n", encoding="utf-8")
+        activate(repo)
+        writer = clone(remote, "writer", tmp_path)
+        (writer / "remote.txt").write_text("remote\n", encoding="utf-8")
+        commit(writer, "test: advance remote")
+        git(writer, "push")
+        before = git(repo, "rev-parse", "HEAD")
+
+        with pytest.raises(core.TaskPilotError, match="远端分支已更新"):
+            core.claim(args(repo, "claim"))
+
+        assert git(repo, "rev-parse", "HEAD") == before
+        assert dirty.read_text(encoding="utf-8") == "keep\n"
+        assert not (repo / "remote.txt").exists()
+
+    def test_existing_hook_is_rejected(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
         hook = repo / ".git/hooks/post-commit"
         hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         before = hook.read_bytes()
@@ -874,6 +980,25 @@ class TestLifecycle:
         with pytest.raises(core.TaskPilotError, match="已被修改"):
             core.deactivate(args(repo, "deactivate"))
         assert hook.exists()
+
+    def test_resume_refreshes_trusted_managed_hook(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        hook = repo / ".git/hooks/post-commit"
+        previous = f"#!/usr/bin/env python3\n{core.HOOK_MARKER}\n# previous managed version\n"
+        hook.write_text(previous, encoding="utf-8")
+        (directory / "hook.sha256").write_text(
+            core.hashlib.sha256(previous.encode()).hexdigest() + "\n", encoding="utf-8"
+        )
+
+        assert core.activate(args(repo, "activate"))["resumed"] == "true"
+
+        current = core.hook_text(CORE)
+        assert hook.read_text(encoding="utf-8") == current
+        assert (directory / "hook.sha256").read_text(encoding="utf-8").strip() == (
+            core.hashlib.sha256(current.encode()).hexdigest()
+        )
 
     def test_stop_resume_and_fake_trailer(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
@@ -948,7 +1073,33 @@ class TestLifecycle:
         assert result["total"] == 2 and result["待执行"] == 2
         assert result["已完成"] == 0 and result["current"] == "-"
 
-    def test_wait_detects_remote_stop_after_fetch(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
+    def test_wait_preserves_unrelated_dirty_worktree(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        dirty = repo / "dirty.txt"
+        dirty.write_text("keep\n", encoding="utf-8")
+        clock = iter((0.0, 61.0))
+        monkeypatch.setattr(core.time, "monotonic", lambda: next(clock))
+        monkeypatch.setattr(core.time, "sleep", lambda _seconds: None)
+
+        assert core.wait_for_tasks(args(repo, "wait", minutes=1))["result"] == "idle"
+
+        assert dirty.read_text(encoding="utf-8") == "keep\n"
+
+    def test_wait_rejects_dirty_managed_file(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        tasks = repo / "docs/tasks/tasks.md"
+        tasks.write_text(tasks.read_text(encoding="utf-8") + "# local edit\n", encoding="utf-8")
+
+        with pytest.raises(core.TaskPilotError, match="托管文件"):
+            core.wait_for_tasks(args(repo, "wait", minutes=1))
+
+    def test_wait_detects_remote_stop_after_fetch(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
         repo = clone(remote, "worker", tmp_path)
         writer = clone(remote, "writer", tmp_path)
         activate(repo)
