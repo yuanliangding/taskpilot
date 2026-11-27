@@ -44,6 +44,7 @@ STATES = ("已就绪", "进行中", "已完成", "失败")
 LEGACY_STATES = {"待执行": "待执行", "执行中": "进行中"}
 TASK_ID = re.compile(r"TASK-[0-9]{4,}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+TASK_HEADER = "任务ID | 任务描述"
 STATUS_HEADER = "任务ID | 任务散列码 | 工具编号 | 状态 | 开始时间 | 结束时间 | 关联提交 | 备注"
 LEGACY_STATUS_HEADER = "任务ID | 状态 | 开始时间 | 结束时间 | 关联提交 | 执行者 | 备注"
 MAX_STATE_ATTEMPTS = 8
@@ -245,6 +246,21 @@ def _eligible_task(
     return None, info
 
 
+def _markdown_cells(raw: str) -> list[str]:
+    line = raw.strip()
+    if not line:
+        return []
+    if line.startswith("|"):
+        line = line[1:]
+    if line.endswith("|"):
+        line = line[:-1]
+    return [part.strip() for part in line.split("|")]
+
+
+def _is_markdown_separator(cells: list[str]) -> bool:
+    return len(cells) >= 2 and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
+
+
 def parse_tasks(path: Path) -> list[Task]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -254,9 +270,15 @@ def parse_tasks(path: Path) -> list[Task]:
     seen: set[str] = set()
     for number, raw in enumerate(lines, 1):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        parts = _markdown_cells(raw)
+        header = " | ".join(parts)
+        if (
+            not parts
+            or line.startswith(("#", ">"))
+            or header == TASK_HEADER
+            or _is_markdown_separator(parts)
+        ):
             continue
-        parts = [part.strip() for part in line.split("|")]
         if len(parts) != 2 or not TASK_ID.fullmatch(parts[0]) or not parts[1]:
             raise TaskPilotError("tasks.format", f"任务文件第 {number} 行格式无效")
         if parts[0] in seen:
@@ -278,9 +300,15 @@ def parse_status(path: Path) -> list[Status]:
     running: set[str] = set()
     for number, raw in enumerate(lines, 1):
         line = raw.strip()
-        if not line or line.startswith("#") or line in (STATUS_HEADER, LEGACY_STATUS_HEADER):
+        parts = _markdown_cells(raw)
+        header = " | ".join(parts)
+        if (
+            not parts
+            or line.startswith(("#", ">"))
+            or header in (STATUS_HEADER, LEGACY_STATUS_HEADER)
+            or _is_markdown_separator(parts)
+        ):
             continue
-        parts = [part.strip() for part in line.split("|")]
         if len(parts) == 7:
             task_id, state, started, ended, commit, executor, note = parts
             digest = "-"
@@ -320,10 +348,10 @@ def parse_status(path: Path) -> list[Status]:
 
 
 def render_status(rows: list[Status]) -> str:
-    body = [STATUS_HEADER]
+    body = [f"| {STATUS_HEADER} |", "| " + " | ".join(["---"] * 8) + " |"]
     body.extend(
-        " | ".join((row.task_id, row.digest, row.executor, row.state, row.started,
-                    row.ended, row.commit, row.note.replace("|", "｜").replace("\n", " ")))
+        "| " + " | ".join((row.task_id, row.digest, row.executor, row.state, row.started,
+                           row.ended, row.commit, row.note.replace("|", "｜").replace("\n", " "))) + " |"
         for row in rows
     )
     return "\n".join(body) + "\n"

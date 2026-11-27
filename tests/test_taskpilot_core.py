@@ -96,7 +96,24 @@ class TestFormats:
         output = tmp_path / "status.md"
         output.write_text(core.render_status(rows), encoding="utf-8")
         assert core.parse_status(output) == rows
+        assert "| --- |" in output.read_text(encoding="utf-8")
         assert core.datetime.fromisoformat(rows[0].started).tzinfo is not None
+
+    def test_markdown_task_table_and_quoted_examples(self, tmp_path: Path) -> None:
+        tasks = tmp_path / "tasks.md"
+        tasks.write_text(
+            "# 任务队列\n\n"
+            "> 示例：\n>\n"
+            "> | 任务ID | 任务描述 |\n> | --- | --- |\n"
+            "> | TASK-9999 | 示例不会执行 |\n\n"
+            "| 任务ID | 任务描述 |\n| --- | --- |\n"
+            "| TASK-0001 | 做一件事 |\n",
+            encoding="utf-8",
+        )
+
+        parsed = core.parse_tasks(tasks)
+
+        assert [(task.task_id, task.description) for task in parsed] == [("TASK-0001", "做一件事")]
 
     @pytest.mark.parametrize("text", ["TASK-1 | bad\n", "TASK-0001 | a | b\n", "TASK-0001 |\n"])
     def test_invalid_task_lines(self, tmp_path: Path, text: str) -> None:
@@ -745,7 +762,7 @@ class TestLifecycle:
         assert messages == ["chore(tasks): 认领 TASK-0001", "chore(tasks): 登记 TASK-0001"]
         assert int(git(repo, "rev-list", "--count", "HEAD")) == before + 2
         remote_text = git(remote, "show", "main:docs/tasks/status.md")
-        row = next(line for line in remote_text.splitlines() if line.startswith("TASK-0001"))
+        row = next(line for line in remote_text.splitlines() if line.startswith("| TASK-0001"))
         assert " | 进行中 | " in row
         assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
 
