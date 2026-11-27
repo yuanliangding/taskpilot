@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot 单色符号</title>
-  <desc id="desc">仅使用深墨蓝色块与负形细节的单色长耳任务精灵，轮廓采用修长浅弧曲线。</desc>
+  <desc id="desc">仅使用深墨蓝色块与负形细节的单色叶冠任务精灵，突出小脸大眼与抽象长翼。</desc>
   <defs>
     <mask id="elf" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
       <rect width="256" height="256" fill="#000000"/>
@@ -8,12 +8,11 @@
         <path d="M29 201C63 211 89 207 117 214C151 222 185 211 225 200" fill="none"/>
         <circle cx="39" cy="204" r="3" stroke="none"/>
         <circle cx="98" cy="211" r="3" stroke="none"/>
-        <circle cx="188" cy="214" r="3" stroke="none"/>
         <circle cx="214" cy="57" r="3" stroke="none"/>
-        <path d="M127 134C105 111 79 83 47 68C62 107 88 137 121 151Z" stroke="none"/>
-        <path d="M142 131C166 105 193 78 221 67C211 103 186 137 149 152Z" stroke="none"/>
-        <path d="M124 149C100 146 75 160 47 186C73 192 104 178 131 162Z" stroke="none"/>
-        <path d="M145 149C170 143 198 154 222 180C193 190 165 178 138 164Z" stroke="none"/>
+        <path d="M128 135C105 112 76 86 42 70C58 111 87 137 121 151Z" stroke="none"/>
+        <path d="M142 133C168 106 195 81 224 69C214 105 187 138 149 152Z" stroke="none"/>
+        <path d="M124 150C99 147 73 161 45 188C72 193 103 179 131 162Z" stroke="none"/>
+        <path d="M145 150C172 144 200 156 225 182C195 190 165 178 138 164Z" stroke="none"/>
         <path d="M124 145C112 167 99 196 87 216C107 209 124 184 136 158Z" stroke="none"/>
         <path d="M139 151C153 176 165 200 179 214C173 187 160 165 148 149Z" stroke="none"/>
         <path d="M126 158C120 174 111 190 98 205L104 211C119 197 130 179 136 164Z" stroke="none"/>
@@ -23,23 +22,24 @@
         <path d="M120 121C108 131 98 143 89 154L83 150C91 133 103 120 116 112Z" stroke="none"/>
         <path d="M83 150C76 153 70 159 64 165C75 166 82 162 89 155Z" stroke="none"/>
         <path d="M72 160C67 161 63 163 59 166" fill="none" stroke-width="2.4"/>
-        <path d="M124 109C132 105 143 107 148 115C151 130 148 145 141 158C134 163 124 161 117 155C113 140 116 121 124 109Z" stroke="none"/>
-        <path d="M127 62C115 58 106 50 103 39C115 43 126 49 134 57Z" stroke="none"/>
-        <path d="M134 58C125 51 121 42 122 32C132 39 140 47 143 57Z" stroke="none"/>
-        <path d="M121 79C110 82 102 90 99 101C109 96 118 91 125 86Z" stroke="none"/>
-        <path d="M122 81C108 76 91 67 76 59C86 77 102 91 121 96Z" stroke="none"/>
-        <path d="M146 80C157 73 168 64 177 55C174 72 164 87 151 94Z" stroke="none"/>
-        <path d="M124 69C131 62 142 61 149 68C154 76 153 84 158 89C156 94 152 97 150 101C145 108 137 112 130 108C123 103 119 96 119 87C119 79 120 74 124 69Z" stroke="none"/>
-        <path d="M121 82C116 71 121 61 130 57C141 52 152 58 156 67C152 65 147 63 143 64C138 72 130 77 121 82Z" stroke="none"/>
-        <path d="M140 57C145 49 152 43 160 40C158 49 154 56 150 63Z" stroke="none"/>
-        <path d="M145 122C154 125 164 119 174 108L180 110C172 125 159 134 146 133Z" stroke="none"/>
+        <path d="M124 111C133 106 144 108 148 117C151 131 147 146 140 158C133 162 123 159 117 153C113 139 116 122 124 111Z" stroke="none"/>
+        <path d="M136 68C116 58 99 41 91 22C112 28 133 41 146 60Z" stroke="none"/>
+        <path d="M141 61C137 45 143 30 156 18C156 35 151 49 147 63Z" stroke="none"/>
+        <path d="M146 60C160 47 175 40 191 39C180 52 164 62 150 67Z" stroke="none"/>
+        <path d="M133 69C113 70 96 81 86 97C104 88 120 82 138 78Z" stroke="none"/>
+        <path d="M127 80C114 75 100 67 88 60C95 76 109 88 126 93Z" stroke="none"/>
+        <path d="M146 79C156 73 166 66 174 58C172 72 162 85 151 91Z" stroke="none"/>
+        <path d="M132 97L142 97L144 109L132 110Z" stroke="none"/>
+        <path d="M128 72C133 68 141 68 146 73C149 79 148 84 151 88C149 92 146 94 144 98C140 102 134 101 131 97C127 93 125 88 125 82C125 78 126 75 128 72Z" stroke="none"/>
+        <path d="M126 79C123 71 128 66 134 64C141 62 147 65 150 71C146 69 143 68 140 69C137 73 132 76 126 79Z" stroke="none"/>
+        <path d="M145 123C154 125 164 120 174 109L180 111C172 126 159 134 146 133Z" stroke="none"/>
         <path d="M176 109C180 104 184 101 189 100L190 105C186 108 183 112 180 115Z" stroke="none"/>
         <path d="M188 65Q190 62 194 64L207 69Q211 71 210 76L207 99Q206 104 202 103L184 98Q180 97 181 93L185 68Q186 65 188 65Z" stroke="none" transform="rotate(8 196 88)"/>
       </g>
       <g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M139 80C142 77 146 77 149 80C146 83 142 84 139 80Z" stroke-width="3"/>
-        <path d="M139 96Q144 99 149 95" stroke-width="2"/>
-        <path d="M187 85L192 91L202 79M188 98Q194 100 201 97" stroke-width="3.5" transform="rotate(8 196 88)"/>
+        <path d="M134 80C137 76 143 76 146 80C143 84 137 85 134 80Z" stroke-width="3"/>
+        <path d="M134 93Q139 96 144 92" stroke-width="2"/>
+        <path d="M187 85L192 91L202 79" stroke-width="3.8" transform="rotate(8 196 88)"/>
       </g>
     </mask>
   </defs>

@@ -6,7 +6,7 @@ TaskPilot connects a task queue to your current Qoder or Cursor conversation: yo
 
 Public repositories: [Gitee](https://gitee.com/yuanliangding/taskpilot) · [GitHub](https://github.com/yuanliangding/taskpilot).
 
-<img src="assets/logo.svg" alt="TaskPilot Agent Task Sprite: a youthful fantasy elf with long pointed ears, swept-back hair, gently curved wings and a task card" width="96" />
+<img src="assets/logo.svg" alt="TaskPilot Agent Task Sprite: a youthful abstract elf with a dramatic leaf crown, small face, bright eyes, long wings and a task card" width="96" />
 
 ## When to Use It
 
