@@ -1,56 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
-  <title id="title">TaskPilot 单色符号</title>
-  <desc id="desc">仅使用深墨蓝剪影与负形任务符号，保留紫青参考图中的飞行动势、大翼、长发和任务轨道。</desc>
-  <defs>
-    <mask id="sprite" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
-      <rect width="256" height="256" fill="#000000"/>
-      <g fill="#ffffff" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
-        <!-- 任务轨道与节点 -->
-        <path d="M41 116C38 77 62 45 99 34C139 22 185 31 211 61" fill="none" stroke-width="2.6"/>
-        <path d="M211 104C228 137 222 177 196 203C167 232 120 236 83 215" fill="none" stroke-width="2.6"/>
-        <path d="M55 161C78 181 110 185 139 170C165 156 185 145 209 153" fill="none" stroke-width="2.6"/>
-        <circle cx="57" cy="79" r="3.2" stroke="none"/>
-        <circle cx="205" cy="80" r="3.2" stroke="none"/>
-        <circle cx="211" cy="155" r="3.2" stroke="none"/>
-        <circle cx="82" cy="205" r="3.2" stroke="none"/>
-
-        <!-- 大幅虫翼 -->
-        <path d="M132 124C109 99 88 58 57 34C49 67 61 106 113 143Z" stroke-width="2.6"/>
-        <path d="M121 145C93 142 64 159 45 188C72 196 104 181 132 158Z" stroke-width="2.4"/>
-        <path d="M145 123C165 96 187 72 214 61C208 93 185 124 153 146Z" stroke-width="2.4"/>
-        <path d="M145 147C168 143 193 156 211 179C186 188 162 177 139 162Z" stroke-width="2.4"/>
-
-        <!-- 后掠长发、侧身小头与躯干 -->
-        <path d="M138 72C123 65 108 60 96 66C84 73 82 89 89 105C96 122 111 132 127 128C119 117 118 107 123 98C130 90 135 81 138 72Z" stroke="none"/>
-        <path d="M124 88C107 92 96 105 89 123C103 116 116 105 132 99Z" stroke="none"/>
-        <path d="M112 109C99 119 94 136 96 151C108 138 120 124 134 114Z" stroke="none"/>
-        <path d="M137 72C144 70 150 75 151 82L157 87L152 90C152 96 148 101 143 102L139 98C133 96 130 90 131 84C132 79 134 75 137 72Z" stroke="none"/>
-        <path d="M138 97L146 98L149 110L137 112Z" stroke="none"/>
-        <path d="M134 104C143 101 151 108 153 119C155 132 150 145 142 154C134 157 125 152 122 144C121 132 124 115 134 104Z" stroke="none"/>
-
-        <!-- 伸展的四肢 -->
-        <path d="M129 111C117 117 107 129 100 143L95 139C101 121 113 107 126 104Z" stroke="none"/>
-        <path d="M95 139C90 140 86 144 82 149C90 150 96 146 101 141Z" stroke="none"/>
-        <path d="M148 113C159 114 169 108 179 98L184 102C176 117 163 125 149 124Z" stroke="none"/>
-        <path d="M179 98C183 94 187 91 192 90L193 95C188 98 185 101 182 105Z" stroke="none"/>
-        <path d="M134 150C126 164 116 177 104 185L110 191C124 184 136 171 144 158Z" stroke="none"/>
-        <path d="M104 185C97 189 91 194 86 200C97 202 106 198 112 191Z" stroke="none"/>
-        <path d="M142 153C152 166 162 178 176 186L172 193C156 186 144 174 135 161Z" stroke="none"/>
-        <path d="M176 186C184 188 191 192 197 198C186 201 177 198 170 192Z" stroke="none"/>
-
-        <!-- 三个任务符号保留为白色底板 -->
-        <rect x="35" y="47" width="29" height="25" rx="7" stroke="none"/>
-        <rect x="192" y="111" width="31" height="23" rx="6" stroke="none"/>
-        <rect x="181" y="201" width="25" height="25" rx="7" stroke="none"/>
-      </g>
-
-      <!-- 负形只保留代码、任务卡和完成标记 -->
-      <g fill="none" stroke="#000000" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M46 55L42 59.5L46 64M53 55L57 59.5L53 64M51 53L48 66" stroke-width="1.8"/>
-        <path d="M199 119H216M199 126H211" stroke-width="2"/>
-        <path d="M188 213.5L192 217.5L199 209.5" stroke-width="2.4"/>
-      </g>
-    </mask>
-  </defs>
-  <rect width="256" height="256" fill="#0f172a" mask="url(#sprite)"/>
+  <title id="title">TaskPilot 原图单色路径符号</title>
+  <desc id="desc">为兼容项目既有资产路径直接使用用户原图，仅做等比缩放与格式转换，不做单色化处理。</desc>
+  <image href="taskpilot-512.png" width="256" height="256" preserveAspectRatio="xMidYMid meet"/>
 </svg>

@@ -10,75 +10,13 @@
       <stop stop-color="#ffffff"/>
       <stop offset="1" stop-color="#e2e8f0"/>
     </linearGradient>
-    <linearGradient id="icon-wing" x1="58" y1="38" x2="158" y2="184" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#67e8f9" stop-opacity="0.52"/>
-      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0.10"/>
-    </linearGradient>
-    <linearGradient id="icon-fairy" x1="112" y1="72" x2="164" y2="198" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#c4b5fd"/>
-      <stop offset="0.48" stop-color="#8b5cf6"/>
-      <stop offset="1" stop-color="#6d28d9"/>
-    </linearGradient>
-    <linearGradient id="icon-hair" x1="98" y1="64" x2="137" y2="148" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4c1d95"/>
-      <stop offset="1" stop-color="#5b21b6"/>
-    </linearGradient>
   </defs>
   <rect width="1280" height="720" fill="url(#bg)"/>
   <circle cx="1120" cy="90" r="180" fill="#14b8a6" opacity="0.16"/>
   <circle cx="120" cy="650" r="220" fill="#38bdf8" opacity="0.12"/>
-  <g transform="translate(80 55) scale(0.22)" aria-hidden="true">
-    <g fill="none" stroke="#5eead4" stroke-linecap="round">
-      <path d="M41 116C38 77 62 45 99 34C139 22 185 31 211 61" stroke-width="2.6" opacity="0.48"/>
-      <path d="M211 104C228 137 222 177 196 203C167 232 120 236 83 215" stroke-width="2.6" opacity="0.36"/>
-      <path d="M55 161C78 181 110 185 139 170C165 156 185 145 209 153" stroke="#22d3ee" stroke-width="2.6" opacity="0.40"/>
-    </g>
-    <g fill="#5eead4">
-      <circle cx="57" cy="79" r="3.2" opacity="0.82"/>
-      <circle cx="205" cy="80" r="3.2" opacity="0.82"/>
-      <circle cx="211" cy="155" r="3.2" opacity="0.72"/>
-      <circle cx="82" cy="205" r="3.2" opacity="0.72"/>
-    </g>
-    <g stroke-linecap="round" stroke-linejoin="round">
-      <path d="M132 124C109 99 88 58 57 34C49 67 61 106 113 143Z" fill="url(#icon-wing)" stroke="#5eead4" stroke-width="2.6"/>
-      <path d="M123 130C101 104 82 71 62 46" fill="none" stroke="#99f6e4" stroke-width="2" opacity="0.56"/>
-      <path d="M121 145C93 142 64 159 45 188C72 196 104 181 132 158Z" fill="#2dd4bf" fill-opacity="0.18" stroke="#2dd4bf" stroke-width="2.4"/>
-      <path d="M145 123C165 96 187 72 214 61C208 93 185 124 153 146Z" fill="#5eead4" fill-opacity="0.24" stroke="#5eead4" stroke-width="2.4"/>
-      <path d="M145 147C168 143 193 156 211 179C186 188 162 177 139 162Z" fill="#2dd4bf" fill-opacity="0.18" stroke="#2dd4bf" stroke-width="2.4"/>
-    </g>
-    <path d="M138 72C123 65 108 60 96 66C84 73 82 89 89 105C96 122 111 132 127 128C119 117 118 107 123 98C130 90 135 81 138 72Z" fill="url(#icon-hair)"/>
-    <path d="M124 88C107 92 96 105 89 123C103 116 116 105 132 99Z" fill="#6d28d9"/>
-    <path d="M112 109C99 119 94 136 96 151C108 138 120 124 134 114Z" fill="#7c3aed"/>
-    <path d="M137 72C144 70 150 75 151 82L157 87L152 90C152 96 148 101 143 102L139 98C133 96 130 90 131 84C132 79 134 75 137 72Z" fill="url(#icon-fairy)"/>
-    <path d="M138 97L146 98L149 110L137 112Z" fill="url(#icon-fairy)"/>
-    <path d="M134 104C143 101 151 108 153 119C155 132 150 145 142 154C134 157 125 152 122 144C121 132 124 115 134 104Z" fill="url(#icon-fairy)"/>
-    <path d="M126 132C134 128 144 130 150 136C144 141 134 142 126 138Z" fill="#2dd4bf"/>
-    <path d="M129 111C117 117 107 129 100 143L95 139C101 121 113 107 126 104Z" fill="url(#icon-fairy)"/>
-    <path d="M95 139C90 140 86 144 82 149C90 150 96 146 101 141Z" fill="#a78bfa"/>
-    <path d="M148 113C159 114 169 108 179 98L184 102C176 117 163 125 149 124Z" fill="url(#icon-fairy)"/>
-    <path d="M179 98C183 94 187 91 192 90L193 95C188 98 185 101 182 105Z" fill="#c4b5fd"/>
-    <path d="M134 150C126 164 116 177 104 185L110 191C124 184 136 171 144 158Z" fill="url(#icon-fairy)"/>
-    <path d="M104 185C97 189 91 194 86 200C97 202 106 198 112 191Z" fill="#8b5cf6"/>
-    <path d="M142 153C152 166 162 178 176 186L172 193C156 186 144 174 135 161Z" fill="url(#icon-fairy)"/>
-    <path d="M176 186C184 188 191 192 197 198C186 201 177 198 170 192Z" fill="#a78bfa"/>
-    <g stroke-linecap="round" stroke-linejoin="round">
-      <g transform="translate(35 47)">
-        <rect width="29" height="25" rx="7" fill="#134e4a" stroke="#5eead4" stroke-width="1.8"/>
-        <path d="M11 8L7 12.5L11 17M18 8L22 12.5L18 17M16 6L13 19" fill="none" stroke="#ccfbf1" stroke-width="1.8"/>
-      </g>
-      <g transform="translate(192 111)">
-        <rect width="31" height="23" rx="6" fill="#ccfbf1" stroke="#5eead4" stroke-width="1.8"/>
-        <path d="M7 8H24M7 15H19" fill="none" stroke="#0f766e" stroke-width="2"/>
-      </g>
-      <g transform="translate(181 201)">
-        <rect width="25" height="25" rx="7" fill="#5eead4" stroke="#99f6e4" stroke-width="1.8"/>
-        <path d="M7 12.5L11 16.5L18 8.5" fill="none" stroke="#0f766e" stroke-width="2.4"/>
-      </g>
-    </g>
-  </g>
-  <text x="150" y="92" fill="#99f6e4" font-family="Arial, sans-serif" font-size="28" font-weight="700">TASKPILOT</text>
-  <text x="80" y="165" fill="#f8fafc" font-family="Arial, sans-serif" font-size="52" font-weight="700">让任务在当前对话中有序推进</text>
-  <text x="80" y="215" fill="#cbd5e1" font-family="Arial, sans-serif" font-size="26">任务队列 → Agent 实施 → Git 同步，无需独立后台进程。</text>
+  <image href="icons/taskpilot-512.png" x="80" y="55" width="256" height="256" preserveAspectRatio="xMidYMid meet" aria-hidden="true"/>
+  <text x="380" y="125" fill="#f8fafc" font-family="Arial, sans-serif" font-size="52" font-weight="700">让任务在当前对话中有序推进</text>
+  <text x="380" y="175" fill="#cbd5e1" font-family="Arial, sans-serif" font-size="26">任务队列 → Agent 实施 → Git 同步，无需独立后台进程。</text>
 
   <g transform="translate(80 285)">
     <rect width="340" height="300" rx="28" fill="url(#card)"/>
