@@ -21,27 +21,16 @@ TaskPilot 把“任务清单”接入当前 Qoder / Cursor 对话：你按顺序
 
 ## 大概原理
 
-```text
-任务清单 + 路由配置
-        ↓
-当前 IDE Agent → TaskPilot 核心 → Git 远端
-                     ↑               ↓
-                 状态机 / 握手 ← 任务状态文件
-```
-
 TaskPilot 核心只做四件事：读取任务、过滤路由、发布状态、同步 Git。真正的代码修改和项目验证由当前 IDE Agent 完成。
 
-![TaskPilot 工作原理](assets/architecture.svg)
+![Agent任务精灵工作原理](assets/architecture.svg)
 
-项目中的工作目录默认长这样：
+项目中的工作目录默认包含：
 
-```text
-taskpilot/
-├── tasks.md      # 你维护的任务清单
-├── status.md     # TaskPilot 维护的状态
-├── agents.toml   # 工具、模型、能力与可用时间
-└── routing.toml  # 每个任务的硬约束
-```
+- `taskpilot/tasks.md`：你维护的不可变任务清单。
+- `taskpilot/status.md`：TaskPilot 维护的状态与执行记录。
+- `taskpilot/agents.toml`：工具、模型、能力与错峰时间窗口。
+- `taskpilot/routing.toml`：每个任务的硬约束。
 
 ---
 
