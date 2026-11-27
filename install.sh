@@ -2,7 +2,7 @@
 # Install TaskPilot into Qoder or Cursor from a public Git repository.
 set -euo pipefail
 
-INSTALLER_VERSION="0.1.0"
+INSTALLER_VERSION="0.2.0"
 REPO_URL="${TASKPILOT_REPO_URL:-https://gitee.com/yuanliangding/taskpilot.git}"
 DEFAULT_REF="${TASKPILOT_REF:-main}"
 

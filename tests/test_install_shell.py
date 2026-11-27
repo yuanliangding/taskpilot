@@ -32,7 +32,7 @@ def copy_source(tmp_path: Path) -> Path:
     return source
 
 
-def fake_qoder(directory: Path, state: Path, log: Path, version: str = "0.1.0") -> None:
+def fake_qoder(directory: Path, state: Path, log: Path, version: str = "0.2.0") -> None:
     directory.mkdir(parents=True, exist_ok=True)
     cli = directory / "qoder-cn"
     cli.write_text(
@@ -50,20 +50,20 @@ def fake_qoder(directory: Path, state: Path, log: Path, version: str = "0.1.0") 
         "    current = scopes()\n"
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
-        "    version_file.write_text('0.1.0')\n"
+        "    version_file.write_text('0.2.0')\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
         "    state.write_text(json.dumps([item for item in scopes() if item != scope]))\n"
         "    version_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
-        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.1.0')\n"
+        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.2.0')\n"
         "    print(json.dumps([{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': 'taskpilot@local'} for scope in scopes()]))\n",
         encoding="utf-8",
     )
     cli.chmod(0o755)
     state.write_text(json.dumps([]), encoding="utf-8")
     log.write_text("", encoding="utf-8")
-    if version != "0.1.0":
+    if version != "0.2.0":
         Path(str(state) + ".version").write_text(version, encoding="utf-8")
 
 

@@ -61,7 +61,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    current = scopes()\n"
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
-        "    version_file.write_text('0.1.0')\n"
+        "    version_file.write_text('0.2.0')\n"
         "    project_file.write_text(os.getcwd())\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
@@ -69,7 +69,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    version_file.unlink(missing_ok=True)\n"
         "    project_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
-        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.1.0')\n"
+        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.2.0')\n"
         "    source = os.environ.get('FAKE_QODER_SOURCE', 'taskpilot@local')\n"
         "    entries = [{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': source} for scope in scopes()]\n"
         "    project = project_file.read_text() if project_file.exists() else os.environ.get('FAKE_QODER_PROJECT_PATH')\n"
@@ -210,7 +210,7 @@ class TestCursor:
         )
         assert result.returncode == 0, result.stderr
         assert 'result="installed"' in result.stdout
-        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == "0.1.0"
+        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == "0.2.0"
 
     def test_upgrade_refuses_modified_install(self, install_env) -> None:
         plugin, home, repo, _ = install_env
@@ -331,7 +331,7 @@ class TestPackaging:
     def test_manifests_declare_release_metadata(self) -> None:
         for relative in (".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"):
             manifest = json.loads((SOURCE / relative).read_text(encoding="utf-8"))
-            assert manifest["version"] == "0.1.0"
+            assert manifest["version"] == "0.2.0"
             assert manifest["license"] == "MIT"
             assert manifest["homepage"].startswith("https://")
             assert manifest["repository"].startswith("https://")

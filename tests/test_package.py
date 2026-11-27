@@ -45,7 +45,7 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
         ("qoder", ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"),
         ("cursor", ".cursor-plugin/plugin.json", ".qoder-plugin/plugin.json"),
     ):
-        archive = output / f"taskpilot-{kind}-0.1.0.zip"
+        archive = output / f"taskpilot-{kind}-0.2.0.zip"
         checksum_file = archive.with_suffix(".zip.sha256")
         assert archive.is_file() and checksum_file.is_file()
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -54,7 +54,7 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
             names = set(bundle.namelist())
             manifest_data = json.loads(bundle.read(manifest))
         assert manifest_data["name"] == "taskpilot"
-        assert manifest_data["version"] == "0.1.0"
+        assert manifest_data["version"] == "0.2.0"
         assert manifest in names
         assert other_manifest not in names
         assert "skills/taskpilot/SKILL.md" in names
@@ -70,7 +70,7 @@ def test_archives_are_deterministic(tmp_path: Path) -> None:
     assert run_packager(ROOT, first).returncode == 0
     assert run_packager(ROOT, second).returncode == 0
     for kind in ("qoder", "cursor"):
-        name = f"taskpilot-{kind}-0.1.0.zip"
+        name = f"taskpilot-{kind}-0.2.0.zip"
         assert (first / name).read_bytes() == (second / name).read_bytes()
 
 
