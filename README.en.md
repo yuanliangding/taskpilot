@@ -166,7 +166,7 @@ You can also run the following from the project root:
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-This creates `.taskpilot.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, and `taskpilot/routing.toml`, then commits and pushes automatically. Running `init` without `--commit` only creates the files; you commit them yourself.
+This creates `.taskpilot.toml`, `taskpilot/tasks.md`, `taskpilot/status.md`, `taskpilot/agents.toml`, and `taskpilot/routing.toml`, then commits and pushes automatically. New projects include a greeting example task in the task table that requires no file changes. Running `init` without `--commit` only creates the files; you commit them yourself.
 
 ---
 

@@ -166,7 +166,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，并自动提交推送。只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
+会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，并自动提交推送。新项目的任务表格会预置一条无需修改文件的问候示例任务。只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
 
 ---
 

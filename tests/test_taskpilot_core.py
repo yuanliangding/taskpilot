@@ -190,6 +190,18 @@ class TestFormats:
         with pytest.raises(core.TaskPilotError, match="true"):
             core.Config.load(tmp_path)
 
+    def test_init_seeds_greeting_task(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(
+            tmp_path, "init", tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+        ))
+
+        tasks = core.parse_tasks(tmp_path / "taskpilot/tasks.md")
+
+        assert [(task.task_id, task.description) for task in tasks] == [
+            ("TASK-0001", "你好！这是 TaskPilot 的问候示例任务，无需修改任何文件。")
+        ]
+
     def test_init_refuses_overwrite(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
         core.init_project(args(tmp_path, "init"))
