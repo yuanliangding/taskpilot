@@ -27,6 +27,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from task_routing import (  # noqa: E402
+    RoutingConfig,
+    RoutingError,
+    TaskRoute,
+    evaluate,
+    load_routing,
+    route_digest,
+)
+
 CONFIG_NAME = ".taskpilot.toml"
 DEFAULT_TASKS = "taskpilot/tasks.md"
 DEFAULT_STATUS = "taskpilot/status.md"
@@ -59,6 +69,8 @@ class Config:
     root: Path
     tasks: Path
     status: Path
+    agents: Path
+    routing: Path
     remote: str
     idle_minutes: int
     poll_seconds: int
@@ -77,8 +89,11 @@ class Config:
         paths = _table(data, "paths")
         tasks = _inside(root, paths.get("tasks"), "paths.tasks")
         status = _inside(root, paths.get("status"), "paths.status")
-        if tasks == status:
-            raise TaskPilotError("config.paths", "任务文件与状态文件不能相同")
+        sidecar_dir = tasks.parent.relative_to(root)
+        agents = _inside(root, paths.get("agents", str(sidecar_dir / "agents.toml")), "paths.agents")
+        routing = _inside(root, paths.get("routing", str(sidecar_dir / "routing.toml")), "paths.routing")
+        if len({tasks, status, agents, routing}) != 4:
+            raise TaskPilotError("config.paths", "任务、状态与路由文件路径必须互不相同")
         git = _table(data, "git")
         loop = _table(data, "loop")
         policy = _table(data, "policy")
@@ -94,7 +109,14 @@ class Config:
         for key in ("require_clean_worktree", "require_task_commit"):
             if policy.get(key) is not True:
                 raise TaskPilotError("config.policy", f"{key} 必须为 true")
-        return cls(root, tasks, status, remote, idle, poll)
+        return cls(root, tasks, status, agents, routing, remote, idle, poll)
+
+
+def _require_trackable(config: Config, git: Git) -> None:
+    paths = [config.tasks, config.status]
+    if config.agents.exists() or config.routing.exists():
+        paths.extend((config.agents, config.routing))
+    git.require_trackable(config.root / CONFIG_NAME, *paths)
 
 
 @dataclass(frozen=True)
@@ -143,6 +165,80 @@ def now() -> str:
 
 def task_digest(description: str) -> str:
     return hashlib.sha256(description.strip().encode()).hexdigest()
+
+
+def current_time() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _load_routing(
+    config: Config, tasks: list[Task], profile_name: str | None = None
+) -> RoutingConfig:
+    try:
+        return load_routing(
+            config.agents, config.routing, {task.task_id for task in tasks}, profile_name=profile_name
+        )
+    except RoutingError as exc:
+        raise TaskPilotError(exc.code, str(exc), 3) from exc
+
+
+def _routing_for_session(config: Config, tasks: list[Task], session: dict[str, Any]) -> RoutingConfig:
+    stored = session.get("profile")
+    try:
+        routing = _load_routing(config, tasks, stored if isinstance(stored, str) else None)
+    except TaskPilotError as exc:
+        if stored is not None and exc.code in {"routing.profile", "routing.missing"}:
+            raise TaskPilotError("profile.changed", "执行档案已变化，请停用后重新激活", 3) from exc
+        raise
+    if stored is not None and routing.profile.name != stored:
+        raise TaskPilotError("profile.changed", "执行档案已变化，请停用后重新激活", 3)
+    if stored is None and (config.agents.exists() or config.routing.exists()):
+        raise TaskPilotError("profile.changed", "旧会话缺少执行档案，请停用后重新激活", 3)
+    digest = session.get("profile_digest")
+    if digest is not None and digest != routing.profile_digest:
+        raise TaskPilotError("profile.changed", "执行档案配置已变化，请停用后重新激活", 3)
+    return routing
+
+
+def _route_for(routing: RoutingConfig, task_id: str) -> TaskRoute:
+    return routing.routes.get(task_id, TaskRoute())
+
+
+def _validate_claim_route(record: dict[str, Any], route: TaskRoute) -> None:
+    expected = route_digest(route)
+    recorded = record.get("route_digest", route_digest(TaskRoute()))
+    if recorded != expected:
+        raise TaskPilotError("routing.changed", "任务路由已被修改，拒绝继续执行")
+
+
+def _retry_seconds(moment: datetime, next_at: datetime | None) -> int | None:
+    if next_at is None:
+        return None
+    return max(1, int((next_at - moment).total_seconds() + 0.999))
+
+
+def _eligible_task(
+    tasks: list[Task], rows: list[Status], routing: RoutingConfig, moment: datetime
+) -> tuple[Task | None, dict[str, Any]]:
+    deferred = 0
+    next_at: datetime | None = None
+    for task in tasks:
+        states = {row.state for row in _task_rows(rows, task.task_id)}
+        if states.intersection({"进行中", "已完成", "失败"}):
+            continue
+        result = evaluate(_route_for(routing, task.task_id), routing.profile, moment)
+        if result.eligible:
+            return task, {}
+        deferred += 1
+        if result.reason == "schedule":
+            candidate = result.next_at
+            if candidate is not None and (next_at is None or candidate < next_at):
+                next_at = candidate
+    info: dict[str, Any] = {"eligible": 0, "deferred": deferred}
+    retry = _retry_seconds(moment, next_at)
+    if retry is not None:
+        info["next_retry_after"] = retry
+    return None, info
 
 
 def parse_tasks(path: Path) -> list[Task]:
@@ -522,10 +618,15 @@ def _pending_task(tasks: list[Task], rows: list[Status]) -> Task | None:
 
 def init_project(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
-    targets = [root / CONFIG_NAME, _inside(root, args.tasks, "tasks"), _inside(root, args.status, "status")]
+    tasks = _inside(root, args.tasks, "tasks")
+    status = _inside(root, args.status, "status")
+    sidecar = tasks.parent.relative_to(root)
+    agents = _inside(root, getattr(args, "agents", str(sidecar / "agents.toml")), "agents")
+    routing = _inside(root, getattr(args, "routing", str(sidecar / "routing.toml")), "routing")
+    targets = [root / CONFIG_NAME, tasks, status, agents, routing]
     Git(root).require_trackable(*targets)
-    if targets[1] == targets[2]:
-        raise TaskPilotError("init.paths", "任务文件与状态文件不能相同")
+    if len(set(targets)) != len(targets):
+        raise TaskPilotError("init.paths", "任务、状态与路由文件路径必须互不相同")
     for path in targets:
         if path.exists() or path.is_symlink():
             raise TaskPilotError("init.exists", f"拒绝覆盖已有文件：{path.relative_to(root)}")
@@ -536,6 +637,8 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     atomic_write(targets[0], config_text)
     atomic_write(targets[1], (template / "tasks.md").read_text(encoding="utf-8"))
     atomic_write(targets[2], (template / "status.md").read_text(encoding="utf-8"))
+    atomic_write(targets[3], (template / "agents.toml").read_text(encoding="utf-8"))
+    atomic_write(targets[4], (template / "routing.toml").read_text(encoding="utf-8"))
     return {"result": "initialized", "config": CONFIG_NAME}
 
 
@@ -570,16 +673,25 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
     config = Config.load(root)
     git = Git(root)
     git.require_ready()
-    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    _require_trackable(config, git)
     git.sync(config)
+    routing = _load_routing(config, parse_tasks(config.tasks))
     directory = state_dir(root, git)
     directory.mkdir(parents=True, exist_ok=True)
     lock = directory / "runner.lock"
     if lock.exists():
         try:
-            load_session(directory)
+            session = load_session(directory)
         except TaskPilotError as exc:
             raise TaskPilotError("session.locked", "已有锁但会话不可恢复，请人工检查", 4) from exc
+        if session.get("profile") is not None:
+            if (
+                session.get("profile") != routing.profile.name
+                or session.get("profile_digest") != routing.profile_digest
+            ):
+                raise TaskPilotError("profile.changed", "执行档案已变化，请停用后重新激活", 3)
+        elif config.agents.exists() or config.routing.exists():
+            raise TaskPilotError("profile.changed", "旧会话缺少执行档案，请停用后重新激活", 3)
         path = hook_path(root, git)
         if path.exists() or path.is_symlink():
             if not managed_hook_matches(path, directory):
@@ -598,7 +710,10 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
             stream.write(executor)
         install_hook(root, git, Path(__file__).resolve(), directory)
         hook_installed = True
-        save_session(directory, {"active": True, "executor": executor, "claims": {}})
+        save_session(directory, {
+            "active": True, "executor": executor, "claims": {},
+            "profile": routing.profile.name, "profile_digest": routing.profile_digest,
+        })
     except Exception:
         lock.unlink(missing_ok=True)
         if hook_installed:
@@ -618,7 +733,7 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     if any(row.state == "进行中" for row in rows):
         raise TaskPilotError("task.in_progress", "仍有执行中任务，不能停用")
     git.require_ready()
-    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    _require_trackable(config, git)
     git.sync(config)
     session = require_session(directory)
     ready = [row for row in rows if row.state == "已就绪" and row.executor == session["executor"]]
@@ -677,8 +792,15 @@ def _publish_claim(
 
 
 def _claim_task(
-    config: Config, git: Git, task: Task, executor: str
-) -> tuple[Task, str] | None:
+    config: Config,
+    git: Git,
+    task: Task,
+    executor: str,
+    routing: RoutingConfig | None = None,
+    moment: datetime | None = None,
+) -> tuple[Task, str, str] | None:
+    profile_name = routing.profile.name if routing is not None else None
+    profile_digest = routing.profile_digest if routing is not None else None
     for _attempt in range(MAX_STATE_ATTEMPTS):
         git.sync(config)
         tasks = parse_tasks(config.tasks)
@@ -686,10 +808,35 @@ def _claim_task(
         if current_task is None:
             raise TaskPilotError("task.unknown", f"未知任务：{task.task_id}")
         task = current_task
+        routing = _load_routing(config, tasks, profile_name)
+        route = _route_for(routing, task.task_id)
         rows = _rows_for(tasks, parse_status(config.status))
         candidates = _task_rows(rows, task.task_id)
+        if profile_digest is not None and routing.profile_digest != profile_digest:
+            own_ready = any(row.state == "已就绪" and row.executor == executor for row in candidates)
+            if own_ready:
+                rows = [
+                    row for row in rows
+                    if not (row.task_id == task.task_id and row.executor == executor and row.state == "已就绪")
+                ]
+                commit = _publish_claim(config, git, rows, f"chore(tasks): 撤回失效登记 {task.task_id}")
+                if commit is None:
+                    continue
+            raise TaskPilotError("profile.changed", "执行档案已变化，已撤回登记并中止认领", 3)
         _validate_task_hash(task, candidates)
         if any(row.state in {"进行中", "已完成", "失败"} for row in candidates):
+            return None
+        eligibility = evaluate(route, routing.profile, moment or current_time())
+        own_ready = any(row.state == "已就绪" and row.executor == executor for row in candidates)
+        if not eligibility.eligible:
+            if own_ready:
+                rows = [
+                    row for row in rows
+                    if not (row.task_id == task.task_id and row.executor == executor and row.state == "已就绪")
+                ]
+                commit = _publish_claim(config, git, rows, f"chore(tasks): 撤回失效登记 {task.task_id}")
+                if commit is None:
+                    continue
             return None
         ready = [row for row in candidates if row.state == "已就绪"]
         legacy = [row for row in candidates if row.state == "待执行"]
@@ -719,7 +866,7 @@ def _claim_task(
         if commit is None:
             continue
         if message.startswith("chore(tasks): 认领"):
-            return task, commit
+            return task, commit, route_digest(route)
         if legacy and not ready:
             continue
     raise TaskPilotError("task.contended", f"任务登记竞争持续失败：{task.task_id}", 4)
@@ -732,10 +879,11 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     session = require_session(directory)
     git.require_ready()
-    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    _require_trackable(config, git)
     git.sync(config)
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
+    routing = _routing_for_session(config, tasks, session)
     executor = session["executor"]
     current = next(
         (row for row in rows if row.state == "进行中" and row.executor == executor), None
@@ -748,21 +896,23 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
         _validate_task_hash(task, [current])
         if record.get("digest") != task.digest:
             raise TaskPilotError("task.changed", "任务描述已被修改，拒绝继续执行")
+        _validate_claim_route(record, _route_for(routing, task.task_id))
         return {
             "result": "claimed", "task": task.task_id,
             "description": task.description, "resumed": "true",
         }
     if git.stop_signal() == "stop":
         return {"result": "stopped"}
-    pending = _pending_task(tasks, rows)
+    pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
     if pending is None:
-        return {"result": "idle", "count": len(tasks)}
-    claimed = _claim_task(config, git, pending, executor)
+        return {"result": "idle", "count": len(tasks), **routing_info}
+    claimed = _claim_task(config, git, pending, executor, routing)
     if claimed is None:
         return {"result": "idle", "count": len(tasks)}
-    task, commit = claimed
+    task, commit, routing_digest = claimed
     session.setdefault("claims", {})[task.task_id] = {
         "digest": task.digest, "claim_commit": commit, "description": task.description,
+        "route_digest": routing_digest,
     }
     save_session(directory, session)
     final = next(
@@ -781,7 +931,7 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     session = require_session(directory)
     git.require_ready()
-    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    _require_trackable(config, git)
     git.sync(config)
     if args.task not in {task.task_id for task in parse_tasks(config.tasks)}:
         raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
@@ -794,7 +944,9 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
     business_commit: str | None = None
 
     def finish(rows: list[Status]) -> list[Status]:
-        tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
+        task_list = parse_tasks(config.tasks)
+        tasks = {task.task_id: task for task in task_list}
+        routing = _routing_for_session(config, task_list, session)
         if args.task not in tasks:
             raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
         task = tasks[args.task]
@@ -808,6 +960,7 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
             raise TaskPilotError("task.not_owned", "只能完成本人当前执行的任务")
         if record.get("digest") != task.digest:
             raise TaskPilotError("task.changed", "任务描述已被修改，拒绝完成")
+        _validate_claim_route(record, _route_for(routing, args.task))
         business = git.task_commit(args.task, claim_commit)
         if business is None:
             raise TaskPilotError("task.commit_missing", f"找不到 {args.task} 的关联业务提交")
@@ -836,7 +989,7 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     directory = state_dir(root, git)
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
-    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    _require_trackable(config, git)
 
     def mark_failed(rows: list[Status]) -> list[Status]:
         tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
@@ -873,7 +1026,7 @@ def retry(args: argparse.Namespace) -> dict[str, Any]:
     git = Git(root)
     require_session(state_dir(root, git))
     git.require_ready()
-    git.require_trackable(root / CONFIG_NAME, config.tasks, config.status)
+    _require_trackable(config, git)
     git.sync(config)
 
     def reset(rows: list[Status]) -> list[Status]:
@@ -899,7 +1052,8 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     config = Config.load(root)
     git = Git(root)
-    require_session(state_dir(root, git))
+    directory = state_dir(root, git)
+    session = require_session(directory)
     upstream = git.require_upstream(config)
     minutes = args.minutes if args.minutes is not None else config.idle_minutes
     if not 1 <= minutes <= 720:
@@ -909,10 +1063,16 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
         git.run("fetch", config.remote)
         if git.stop_signal(upstream) == "stop":
             return {"result": "stopped"}
+        git.pull()
+        tasks = parse_tasks(config.tasks)
+        rows = _rows_for(tasks, parse_status(config.status))
+        routing = _routing_for_session(config, tasks, session)
+        _pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return {"result": "idle", "minutes": minutes}
-        time.sleep(min(config.poll_seconds, remaining))
+        delay = min(config.poll_seconds, remaining, routing_info.get("next_retry_after", config.poll_seconds))
+        time.sleep(max(1, delay))
 
 
 def run_hook() -> int:

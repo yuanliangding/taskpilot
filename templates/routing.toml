@@ -1,0 +1,14 @@
+# Optional hard constraints keyed by task ID. Missing fields mean unrestricted.
+version = 1
+
+# [tasks.TASK-0001]
+# tools = ["qoder"]
+# models = ["model-a"]
+# capabilities = ["backend", "tests"]
+#
+# [tasks.TASK-0001.schedule]
+# timezone = "Asia/Shanghai"
+# windows = [
+#   { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+#   { days = ["sat", "sun"], start = "00:00", end = "24:00" }
+# ]

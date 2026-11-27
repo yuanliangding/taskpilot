@@ -685,6 +685,8 @@ class TestLifecycle:
             core.claim(args(repo, "claim"))
 
     def test_core_has_no_host_or_project_dependencies(self) -> None:
-        text = CORE.read_text(encoding="utf-8")
+        text = CORE.read_text(encoding="utf-8") + (ROOT / "scripts/task_routing.py").read_text(
+            encoding="utf-8"
+        )
         for forbidden in ("TrustedPDE", "Qoder", "Cursor", "gate-quick", "frontend/"):
             assert forbidden not in text
