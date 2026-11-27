@@ -2,24 +2,72 @@
 
 TaskPilot 是宿主中立的 Vibe Coding 任务队列扩展：Python 核心负责任务状态与 Git 同步，当前 IDE Agent 负责任务实施。它不启动后台 Agent，也不依赖某个项目的业务代码或门禁。
 
-本插件为 TaskPilot 原生实现，没有外部 `SKILL.md` 来源或 logo；核心、Skill、命令、模板和双宿主安装脚本均随目录提供，没有省略的支持文件。
+本插件为 TaskPilot 原生实现，没有外部 `SKILL.md` 来源；核心、Skill、命令、模板、图标和双宿主安装脚本均随目录提供，没有省略的支持文件。
 
 本目录本身是独立 Git 仓库，可整体复制或 clone；它不隶属于 TrustedPDE 或其他业务项目。
+
+## 一键安装（推荐）
+
+在目标 Git 项目根目录打开集成终端，根据网络环境选择一条命令：
+
+```bash
+# Gitee（国内推荐）
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
+
+# GitHub 镜像
+curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
+```
+
+安装脚本会自动探测 `qoder-cn`/`qoder`/`qodercli` 或 Cursor：Qoder 默认安装到 `user` 作用域，Cursor 使用 `local`。也可以显式指定宿主、作用域或版本：
+
+```bash
+# Qoder 全局安装
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope user
+
+# Qoder 项目共享安装
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host qoder --scope project
+
+# Cursor 本地安装
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor
+
+# 固定 tag、预览或升级
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --ref v0.1.0
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --dry-run
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --upgrade
+```
+
+重复执行不会覆盖已有安装；同版本会直接报告 `already-installed`，升级必须显式添加 `--upgrade`。Cursor 文件被手改或回执缺失时仍会拒绝覆盖。
+
+一键安装要求 Bash、`curl`、Git 和 Python 3.11+。安装完成后，Qoder 执行 `/plugins reload` 或重启 CLI，Cursor 执行 `Developer: Reload Window` 或重启应用。
+
+卸载 Qoder 插件：
+
+```bash
+qoder plugins uninstall taskpilot --scope user
+```
+
+卸载 Cursor 本地安装：
+
+```bash
+python3 ~/.cursor/plugins/local/taskpilot/scripts/uninstall.py --host cursor --scope local --repo /path/to/project
+```
 
 ## 目录结构
 
 ```text
 taskpilot/
-├── .gitignore
+├── .github/workflows/ci.yml
 ├── .qoder-plugin/plugin.json
 ├── .cursor-plugin/plugin.json
-├── README.md / MIGRATION.md
+├── README.md / MIGRATION.md / CHANGELOG.md / LICENSE
+├── install.sh
+├── assets/logo.svg
 ├── bin/taskpilot
 ├── commands/taskpilot.md
 ├── skills/taskpilot/SKILL.md
-├── scripts/{task_runner,install,uninstall,_plugin_common}.py
+├── scripts/{task_runner,install,uninstall,package,_plugin_common}.py
 ├── templates/{taskpilot.toml,tasks.md,status.md}
-└── tests/{test_taskpilot_core,test_taskpilot_plugin}.py
+└── tests/{test_taskpilot_core,test_taskpilot_plugin,test_install_shell,test_package}.py
 ```
 
 ## 核心能力
@@ -53,11 +101,12 @@ python /path/to/taskpilot/scripts/task_runner.py claim
 
 ## 安装到 Qoder
 
-在目标项目根目录执行，安装脚本会自动探测 `qoder-cn` 或 `qoder`：
+推荐使用上方的一键安装。若从源码手动安装，在目标项目根目录执行，安装脚本会自动探测 `qoder-cn`、`qoder` 或 `qodercli`：
 
 ```bash
 python3 /path/to/taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project
 python3 /path/to/taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project --dry-run
+python3 /path/to/taskpilot/scripts/install.py --host qoder --scope project --repo /path/to/project --upgrade
 qoder-cn plugin list --json
 ```
 
@@ -203,6 +252,20 @@ git push
 - Cursor 卸载提示“文件已被修改”时，先人工核对回执与目标文件，不要强行删除。
 - Qoder 列表按插件名与作用域精确核验；其他作用域的 taskpilot 不会误报安装成功。
 
+## 发布包与社区上架
+
+社区安装包与源码仓库使用同一套核心和安装逻辑。构建发布包：
+
+```bash
+python3 scripts/package.py --output-dir dist
+```
+
+输出 `taskpilot-qoder-<version>.zip`、`taskpilot-cursor-<version>.zip` 及对应 `.sha256`。Qoder 包顶层直接包含 `.qoder-plugin/plugin.json`，不包含 Cursor 清单、测试、缓存或凭据。
+
+- Qoder：在[发布中心](https://docs.qoder.com/zh/developers/publishing/plugins)上传 Qoder ZIP，补充图标、16:9 案例图和使用说明。
+- Cursor：将公开 GitHub 仓库提交到 [Cursor Marketplace](https://cursor.com/marketplace/publish)，清单、README、LICENSE 和图标需保持可公开访问。
+- 版本发布：创建 `v<version>` tag，并在一键安装命令中使用 `--ref v<version>` 固定版本。
+
 ## 抽取与校验
 
 复制或 clone 整个 TaskPilot 仓库即可带走；不需要任何业务项目的 `backend/`、`frontend/`、数据库、`.env` 或门禁。迁移边界见 [MIGRATION.md](MIGRATION.md)。
@@ -212,6 +275,9 @@ git push
 ```bash
 python3 -m pytest -q tests
 python3 -m ruff check .
+pyright
+bash -n install.sh
+python3 scripts/package.py --output-dir dist
 qoder-cn plugin validate --strict .
 ```
 
