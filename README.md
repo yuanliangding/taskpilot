@@ -31,7 +31,7 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor
 
 # 固定 tag、预览或升级
-curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --ref v0.1.0
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --ref v0.3.0
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --dry-run
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --upgrade
 ```
@@ -65,15 +65,16 @@ taskpilot/
 ├── bin/taskpilot
 ├── commands/taskpilot.md
 ├── skills/taskpilot/SKILL.md
-├── scripts/{task_runner,install,uninstall,package,_plugin_common}.py
-├── templates/{taskpilot.toml,tasks.md,status.md}
-└── tests/{test_taskpilot_core,test_taskpilot_plugin,test_install_shell,test_package}.py
+├── scripts/{task_runner,task_routing,install,uninstall,package,_plugin_common}.py
+├── templates/{taskpilot.toml,tasks.md,status.md,agents.toml,routing.toml}
+└── tests/{test_taskpilot_core,test_taskpilot_routing,test_taskpilot_plugin,test_install_shell,test_package}.py
 ```
 
 ## 核心能力
 
-- 任务与状态分文件，任务 ID 不可变、按顺序执行。
+- 任务与状态分文件，任务 ID 不可变；在满足路由约束的任务中按文件顺序执行。
 - 状态持久化任务描述 SHA-256、稳定工具编号与候选登记。
+- 工作目录声明工具、模型、能力与错峰时间窗口，领取前执行硬约束过滤。
 - 登记推送成功后才能认领，认领推送成功后才允许实施。
 - Git compare-and-swap 状态发布、重复登记确定性消歧，避免多工具重复执行。
 - 每次业务提交后同步远端；状态变化独立提交并推送。
@@ -91,7 +92,7 @@ python /path/to/taskpilot/scripts/task_runner.py activate
 python /path/to/taskpilot/scripts/task_runner.py claim
 ```
 
-`init` 创建 `.taskpilot.toml`、`taskpilot/tasks.md` 和 `taskpilot/status.md`，拒绝覆盖已有文件。`taskpilot/` 是仓库根目录下的可提交工作目录；配置或任务文件被 `.gitignore` 忽略时拒绝初始化。首次使用前先提交并推送这三个文件，确保当前分支已跟踪远端。
+`init` 创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，拒绝覆盖已有文件。`taskpilot/` 是仓库根目录下的可提交工作目录；配置或任务文件被 `.gitignore` 忽略时拒绝初始化。首次使用前先提交并推送这些文件，确保当前分支已跟踪远端。
 
 ## 环境要求
 
@@ -148,7 +149,7 @@ taskpilot init
 python3 /path/to/taskpilot/scripts/task_runner.py init
 ```
 
-默认创建 `.taskpilot.toml`、`taskpilot/tasks.md` 和 `taskpilot/status.md`，拒绝覆盖。自定义路径：
+默认创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，拒绝覆盖。自定义路径：
 
 ```bash
 taskpilot init --tasks planning/queue.md --status planning/state.md
@@ -171,7 +172,7 @@ require_clean_worktree = true
 require_task_commit = true
 ```
 
-路径必须位于仓库内、不能被 Git 忽略，两个文件不能相同。已有项目继续使用 `.taskpilot.toml` 中的旧路径，无需迁移目录。首次使用前先提交并推送这三个文件，确保当前分支已跟踪远端。
+路径必须位于仓库内、不能被 Git 忽略，四个数据文件路径必须互不相同。未显式配置 `paths.agents`、`paths.routing` 时，它们默认位于任务文件同目录。已有项目继续使用 `.taskpilot.toml` 中的旧路径，无需迁移目录；缺少两个路由文件时保持旧行为。首次使用前先提交并推送初始文件，确保当前分支已跟踪远端。
 
 ## 命令
 
@@ -179,15 +180,15 @@ stdout 为单行 `key=value`；stderr 为 `error.code=... message=...`；无颜�
 
 | 命令 | 行为 |
 | --- | --- |
-| `init` | 创建配置与两个任务文件 |
+| `init` | 创建配置、任务、状态与两个路由文件 |
 | `status` | 只读显示配置、分支、脏状态、停止信号、当前任务和计数 |
 | `activate` | 预检、同步、创建单执行者锁和受管 Hook；已有会话可恢复 |
 | `deactivate` | 无进行中任务且工作区干净时撤回本人就绪登记，再清理 Hook 与锁 |
-| `claim` | 先登记并推送，再认领并推送；成功返回前不实施任务 |
+| `claim` | 按工具、模型、能力和时间窗口过滤；先登记并推送，再认领并推送 |
 | `complete TASK [--note TEXT]` | 校验本人执行、任务未变和业务提交后写完成状态 |
 | `fail TASK --reason TEXT` | 写失败状态并推送，不回滚文件 |
 | `retry TASK` | 人工显式重试失败任务 |
-| `wait --minutes 10` | 每分钟 fetch 检查远程 stop，否则等待后返回 idle |
+| `wait --minutes 10` | 同步并检查 stop 与下一执行窗口，按最近时间点唤醒 |
 | `hook post-commit` | 仅供受管 Git Hook 调用 |
 
 ### 任务格式
@@ -205,10 +206,75 @@ TASK-0001 | <64位SHA-256> | agent@host:uuid | 已就绪 | - | - | - | -
 
 状态为 `已就绪`、`进行中`、`已完成`、`失败`；旧 `待执行`、`执行中` 和旧七列状态仍可读取。时间使用本机时区，例如 `2026-11-26 15:30:00 +08:00`。
 
+### 工具、模型与错峰路由
+
+特殊执行信息放在 `taskpilot/agents.toml` 和 `taskpilot/routing.toml`，不进入任务描述，也不新增 slash 参数。`agents.toml` 声明可用的执行档案：
+
+```toml
+version = 1
+default_profile = "qoder-default"
+
+[hosts]
+qoder = "qoder-default"
+cursor = "cursor-default"
+
+[tools.qoder]
+models = ["model-a", "model-b"]
+
+[tools.cursor]
+models = ["model-c"]
+
+[capabilities]
+backend = "后端开发"
+frontend = "前端开发"
+tests = "测试与验证"
+
+[profiles.qoder-default]
+tool = "qoder"
+models = ["model-a"]
+capabilities = ["backend", "tests"]
+enabled = true
+
+[profiles.qoder-default.schedule]
+timezone = "Asia/Shanghai"
+windows = [{ days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" }]
+
+[profiles.cursor-default]
+tool = "cursor"
+models = ["model-c"]
+capabilities = ["frontend", "tests"]
+enabled = true
+```
+
+`routing.toml` 按任务 ID 设置硬约束：
+
+```toml
+version = 1
+
+[tasks.TASK-0001]
+tools = ["qoder"]
+models = ["model-a"]
+capabilities = ["backend", "tests"]
+
+[tasks.TASK-0001.schedule]
+timezone = "Asia/Shanghai"
+windows = [
+  { days = ["mon", "tue", "wed", "thu", "fri"], start = "18:00", end = "08:00" },
+  { days = ["sat", "sun"], start = "00:00", end = "24:00" }
+]
+```
+
+- 同一字段内为 OR，不同字段之间为 AND；字段缺失表示不限制，显式空数组表示永不匹配。
+- 任务窗口与档案窗口取交集；支持跨午夜、IANA 时区和夏令时。
+- `claim` 只登记当前合格的第一个任务；不合格任务不会留下 `已就绪` 行，也不会阻塞其他工具。
+- Qoder/Cursor 命令包装设置 `TASKPILOT_HOST`；直接使用核心时可设置 `TASKPILOT_PROFILE` 覆盖宿主默认档案。
+- 模型和能力是用户声明，TaskPilot 不自动探测或猜测真实模型。
+- 路由文件独立于任务描述散列码；已认领任务的路由变化会返回 `routing.changed` 并阻断恢复和完成，失败仍可正常落盘。
+
 ### 两阶段领取握手
 
 1. `activate` 生成 `agent@<host>:<uuid>`，同一持久会话内保持不变。
-2. `claim` 发现未登记任务时，新增本工具的 `已就绪` 行并推送；推送失败立即退出。
+2. `claim` 先按执行档案和任务路由过滤；发现合格的未登记任务时，新增本工具的 `已就绪` 行并推送，推送失败立即退出。
 3. 重新同步后，只有该任务唯一一条登记属于自己，才改为 `进行中` 并再次推送。
 4. 只有认领推送成功，命令才返回 `claimed`。Agent 在此之前不得修改业务文件。
 5. 完成后再次校验描述散列码、执行者与业务提交，推送 `已完成` 状态。
@@ -263,6 +329,7 @@ git push
 - 不打印远端 URL，不把凭据写入日志；Git 作者身份缺失时退出。
 - `activate` 的持久会话在 IDE 关闭后保留；下次调用恢复同一执行者，已认领任务不会丢失。
 - 状态 CAS 推送失败不会留下本地半成品提交；工作区有未提交改动时不会自动同步或覆盖。
+- 路由配置引用未知任务、工具、模型或能力时拒绝运行；不要通过手改状态文件绕过硬约束。
 - Cursor 卸载提示“文件已被修改”时，先人工核对回执与目标文件，不要强行删除。
 - Qoder 列表按插件名与作用域精确核验；其他作用域的 taskpilot 不会误报安装成功。
 

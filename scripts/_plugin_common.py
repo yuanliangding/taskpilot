@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_NAME = "taskpilot"
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = "0.3.0"
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".DS_Store"}
 INSTALL_IGNORE_NAMES = RUNTIME_NAMES | {".git", ".github", "tests", "dist", "build"}
@@ -52,9 +52,10 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
     if root.name != PLUGIN_NAME:
         raise InstallError("插件目录名必须为 taskpilot")
     required = (
-        "scripts/task_runner.py", "scripts/install.py", "scripts/uninstall.py",
+        "scripts/task_runner.py", "scripts/task_routing.py", "scripts/install.py", "scripts/uninstall.py",
         "scripts/_plugin_common.py", "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
+        "templates/agents.toml", "templates/routing.toml",
         "README.md", "MIGRATION.md", ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
     for relative in required:
@@ -152,8 +153,8 @@ def cursor_wrapper(core: Path) -> str:
     return (
         "---\ndescription: 启动、查看或控制 TaskPilot 任务队列\n---\n\n"
         "使用 TaskPilot Skill，通过以下核心执行用户请求：\n\n"
-        f"`\"{interpreter}\" \"{core}\" <命令> --repo <项目根>`\n\n"
-        "无参数时激活并循环执行；status 只读查看；stop 停止；retry TASK 重试。\n"
+        f"`TASKPILOT_HOST=cursor \"{interpreter}\" \"{core}\" <命令> --repo <项目根>`\n\n"
+        "保留调用方已设置的 TASKPILOT_PROFILE；无参数时激活并循环执行，status 只读查看，stop 停止，retry TASK 重试。\n"
     )
 
 

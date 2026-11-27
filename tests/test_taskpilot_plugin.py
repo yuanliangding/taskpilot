@@ -61,7 +61,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    current = scopes()\n"
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
-        "    version_file.write_text('0.2.0')\n"
+        "    version_file.write_text('0.3.0')\n"
         "    project_file.write_text(os.getcwd())\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
@@ -69,7 +69,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    version_file.unlink(missing_ok=True)\n"
         "    project_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
-        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.2.0')\n"
+        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.3.0')\n"
         "    source = os.environ.get('FAKE_QODER_SOURCE', 'taskpilot@local')\n"
         "    entries = [{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': source} for scope in scopes()]\n"
         "    project = project_file.read_text() if project_file.exists() else os.environ.get('FAKE_QODER_PROJECT_PATH')\n"
@@ -109,6 +109,7 @@ class TestCursor:
         wrapper = home / ".cursor/commands/taskpilot.md"
         assert target.is_dir() and not target.is_symlink()
         assert wrapper.is_file()
+        assert "TASKPILOT_HOST=cursor" in wrapper.read_text(encoding="utf-8")
         assert (target / "scripts/task_runner.py").is_file()
         removed = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
         assert removed.returncode == 0, removed.stderr
@@ -210,7 +211,7 @@ class TestCursor:
         )
         assert result.returncode == 0, result.stderr
         assert 'result="installed"' in result.stdout
-        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == "0.2.0"
+        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == "0.3.0"
 
     def test_upgrade_refuses_modified_install(self, install_env) -> None:
         plugin, home, repo, _ = install_env
@@ -331,7 +332,7 @@ class TestPackaging:
     def test_manifests_declare_release_metadata(self) -> None:
         for relative in (".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"):
             manifest = json.loads((SOURCE / relative).read_text(encoding="utf-8"))
-            assert manifest["version"] == "0.2.0"
+            assert manifest["version"] == "0.3.0"
             assert manifest["license"] == "MIT"
             assert manifest["homepage"].startswith("https://")
             assert manifest["repository"].startswith("https://")
@@ -347,6 +348,8 @@ class TestPackaging:
             assert (SOURCE / relative).stat().st_mode & stat.S_IXUSR, relative
 
     def test_skill_and_launcher_contract(self) -> None:
+        command = (SOURCE / "commands/taskpilot.md").read_text(encoding="utf-8")
+        assert "TASKPILOT_HOST=qoder" in command
         skill = (SOURCE / "skills/taskpilot/SKILL.md").read_text(encoding="utf-8")
         assert skill.startswith("---\n") and "name: taskpilot" in skill
         assert len(skill.splitlines()) < 500
@@ -368,3 +371,5 @@ class TestPackaging:
         )
         assert initialized.returncode == 0, initialized.stderr
         assert (repo / ".taskpilot.toml").is_file()
+        assert (repo / "taskpilot/agents.toml").is_file()
+        assert (repo / "taskpilot/routing.toml").is_file()
