@@ -376,11 +376,17 @@ class TestPackaging:
 
     def test_chinese_copy_uses_spirit_core_name(self) -> None:
         for relative in (
-            "README.md", "MIGRATION.md", "CHANGELOG.md", "commands/taskpilot.md",
+            "README.md", "GUIDE.md", "MIGRATION.md", "CHANGELOG.md", "commands/taskpilot.md",
             "skills/taskpilot/SKILL.md", "templates/status.md", "scripts/_plugin_common.py",
         ):
             text = (SOURCE / relative).read_text(encoding="utf-8")
             assert "核心" not in text.replace("精灵核心", ""), relative
+
+    def test_readmes_link_to_detail_guides(self) -> None:
+        for readme, guide in (("README.md", "GUIDE.md"), ("README.en.md", "GUIDE.en.md")):
+            text = (SOURCE / readme).read_text(encoding="utf-8")
+            assert guide in text
+            assert len(text.splitlines()) < 180
 
     def test_skill_and_launcher_contract(self) -> None:
         command = (SOURCE / "commands/taskpilot.md").read_text(encoding="utf-8")

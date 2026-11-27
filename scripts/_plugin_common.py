@@ -56,7 +56,8 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         "scripts/_plugin_common.py", "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
         "templates/task_detail.md", "templates/agents.toml", "templates/routing.toml",
-        "README.md", "MIGRATION.md", ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
+        "README.md", "README.en.md", "GUIDE.md", "GUIDE.en.md", "MIGRATION.md", "MIGRATION.en.md",
+        ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
     for relative in required:
         if not (root / relative).is_file():
