@@ -73,9 +73,10 @@ taskpilot/
 ## 核心能力
 
 - 任务与状态分文件，任务 ID 不可变、按顺序执行。
-- 认领、执行、完成、失败、重试的持久状态机。
+- 状态持久化任务描述 SHA-256、稳定工具编号与候选登记。
+- 登记推送成功后才能认领，认领推送成功后才允许实施。
+- Git compare-and-swap 状态发布、重复登记确定性消歧，避免多工具重复执行。
 - 每次业务提交后同步远端；状态变化独立提交并推送。
-- 单执行者锁、推送竞争重读和任务描述哈希避免重复执行。
 - 支持十分钟空闲等待与精确的停止/恢复信号。
 - 只使用 Python 3.11+ 标准库；不自动 stash、覆盖或解决冲突。
 
@@ -90,7 +91,7 @@ python /path/to/taskpilot/scripts/task_runner.py activate
 python /path/to/taskpilot/scripts/task_runner.py claim
 ```
 
-`init` 创建 `.taskpilot.toml`、`docs/tasks/tasks.md` 和 `docs/tasks/status.md`，拒绝覆盖已有文件。首次使用前先提交并推送这三个文件，确保当前分支已跟踪远端。
+`init` 创建 `.taskpilot.toml`、`taskpilot/tasks.md` 和 `taskpilot/status.md`，拒绝覆盖已有文件。`taskpilot/` 是仓库根目录下的可提交工作目录；配置或任务文件被 `.gitignore` 忽略时拒绝初始化。首次使用前先提交并推送这三个文件，确保当前分支已跟踪远端。
 
 ## 环境要求
 
@@ -147,7 +148,7 @@ taskpilot init
 python3 /path/to/taskpilot/scripts/task_runner.py init
 ```
 
-默认创建 `.taskpilot.toml`、`docs/tasks/tasks.md` 和 `docs/tasks/status.md`，拒绝覆盖。自定义路径：
+默认创建 `.taskpilot.toml`、`taskpilot/tasks.md` 和 `taskpilot/status.md`，拒绝覆盖。自定义路径：
 
 ```bash
 taskpilot init --tasks planning/queue.md --status planning/state.md
@@ -158,8 +159,8 @@ taskpilot init --tasks planning/queue.md --status planning/state.md
 ```toml
 version = 1
 [paths]
-tasks = "docs/tasks/tasks.md"
-status = "docs/tasks/status.md"
+tasks = "taskpilot/tasks.md"
+status = "taskpilot/status.md"
 [git]
 remote = "origin"
 [loop]
@@ -170,7 +171,7 @@ require_clean_worktree = true
 require_task_commit = true
 ```
 
-路径必须位于仓库内，两个文件不能相同。首次使用前先提交并推送这三个文件，确保当前分支已跟踪远端。
+路径必须位于仓库内、不能被 Git 忽略，两个文件不能相同。已有项目继续使用 `.taskpilot.toml` 中的旧路径，无需迁移目录。首次使用前先提交并推送这三个文件，确保当前分支已跟踪远端。
 
 ## 命令
 
@@ -181,8 +182,8 @@ stdout 为单行 `key=value`；stderr 为 `error.code=... message=...`；无颜�
 | `init` | 创建配置与两个任务文件 |
 | `status` | 只读显示配置、分支、脏状态、停止信号、当前任务和计数 |
 | `activate` | 预检、同步、创建单执行者锁和受管 Hook；已有会话可恢复 |
-| `deactivate` | 无执行中任务且工作区干净时清理受管 Hook 与锁 |
-| `claim` | 认领首个待执行任务并推送状态 |
+| `deactivate` | 无进行中任务且工作区干净时撤回本人就绪登记，再清理 Hook 与锁 |
+| `claim` | 先登记并推送，再认领并推送；成功返回前不实施任务 |
 | `complete TASK [--note TEXT]` | 校验本人执行、任务未变和业务提交后写完成状态 |
 | `fail TASK --reason TEXT` | 写失败状态并推送，不回滚文件 |
 | `retry TASK` | 人工显式重试失败任务 |
@@ -198,11 +199,23 @@ TASK-0001 | 请描述需要完成的具体任务
 只能追加新 ID，不修改、删除或重编号已有任务。状态文件由核心维护：
 
 ```text
-任务ID | 状态 | 开始时间 | 结束时间 | 关联提交 | 执行者 | 备注
-TASK-0001 | 待执行 | - | - | - | - | -
+任务ID | 任务散列码 | 工具编号 | 状态 | 开始时间 | 结束时间 | 关联提交 | 备注
+TASK-0001 | <64位SHA-256> | agent@host:uuid | 已就绪 | - | - | - | -
 ```
 
-状态为 `待执行`、`执行中`、`已完成`、`失败`。时间使用本机时区，例如 `2026-11-26 15:30:00 +08:00`。
+状态为 `已就绪`、`进行中`、`已完成`、`失败`；旧 `待执行`、`执行中` 和旧七列状态仍可读取。时间使用本机时区，例如 `2026-11-26 15:30:00 +08:00`。
+
+### 两阶段领取握手
+
+1. `activate` 生成 `agent@<host>:<uuid>`，同一持久会话内保持不变。
+2. `claim` 发现未登记任务时，新增本工具的 `已就绪` 行并推送；推送失败立即退出。
+3. 重新同步后，只有该任务唯一一条登记属于自己，才改为 `进行中` 并再次推送。
+4. 只有认领推送成功，命令才返回 `claimed`。Agent 在此之前不得修改业务文件。
+5. 完成后再次校验描述散列码、执行者与业务提交，推送 `已完成` 状态。
+
+状态发布使用以已获取远端 HEAD 为父提交的 compare-and-swap：远端前进时拒绝旧状态提交，工具重新读取远端后再决策，不自动 rebase 重放认领变更。同一任务出现多条 `已就绪` 登记时，按工具编号字典序选唯一获胜者；非获胜者撤回自己的登记，获胜者收敛为唯一记录后领取。已有其他工具的 `进行中`、`已完成` 或 `失败` 记录时不会抢占。
+
+任务描述在登记或执行后被修改，会使散列码校验失败并阻断领取、恢复或完成；TaskPilot 不会询问处理方式，也不会静默采用新描述。崩溃残留的 `已就绪` 行不会自动抢占；确认原工具已停止后，由人工删除该候选登记并提交推送。
 
 ### 执行与提交
 
@@ -241,7 +254,7 @@ git push
 - `0`：成功，包括 `idle` / `stopped`
 - `2`：参数、格式、前置条件或状态不允许
 - `3`：Git、I/O、同步或冲突失败
-- `4`：已被其他执行者认领或本地会话已锁定
+- `4`：任务竞争、已被其他执行者认领或本地会话已锁定
 
 ## 安全边界与常见问题
 
@@ -249,6 +262,7 @@ git push
 - 不 stash、restore、clean、强推或自动解决冲突；冲突现场保留，由人工处理。
 - 不打印远端 URL，不把凭据写入日志；Git 作者身份缺失时退出。
 - `activate` 的持久会话在 IDE 关闭后保留；下次调用恢复同一执行者，已认领任务不会丢失。
+- 状态 CAS 推送失败不会留下本地半成品提交；工作区有未提交改动时不会自动同步或覆盖。
 - Cursor 卸载提示“文件已被修改”时，先人工核对回执与目标文件，不要强行删除。
 - Qoder 列表按插件名与作用域精确核验；其他作用域的 taskpilot 不会误报安装成功。
 

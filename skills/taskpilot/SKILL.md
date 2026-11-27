@@ -1,6 +1,6 @@
 ---
 name: taskpilot
-description: 执行 Git 同步的 Vibe Coding 任务队列。用户要求启动、继续、停止、重试 TaskPilot，或要求依次完成 docs/tasks 中的远程任务时使用。
+description: 执行 Git 同步的 Vibe Coding 任务队列。用户要求启动、继续、停止、重试 TaskPilot，或要求依次完成项目配置的远程任务时使用。
 description_zh: 在当前对话中认领、实施并同步任务，不启动独立 Agent。
 user-invocable: true
 argument-hint: "[status|start|stop|retry TASK-0001]"
@@ -15,24 +15,25 @@ argument-hint: "[status|start|stop|retry TASK-0001]"
 ## 启动前
 
 1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则。
-2. 执行 `status`。缺少 `.taskpilot.toml` 时先 `init`，并请用户提交推送初始配置与两个任务文件。
+2. 执行 `status`。缺少 `.taskpilot.toml` 时先 `init`，并请用户提交推送初始配置与 `taskpilot/` 中的两个任务文件；旧项目仍使用其配置路径。
 3. 工作区不干净、存在进行中的 Git 操作或已有 `post-commit` Hook 时如实报告阻断，不代用户处理改动。
 4. 执行 `activate`，然后进入循环。
 
 ## 循环
 
 1. 执行 `claim`，读取单行 `key=value` 输出。
-2. `claimed`：按返回的任务描述，由当前 Agent 实施并运行目标项目自己的验证。
+2. `claimed`：核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。
 3. 精确暂存本任务文件，业务提交必须包含 `Taskpilot-Task: <任务ID>`；受管 Hook 负责推送和拉取。
 4. 执行 `complete <任务ID> --note <验证说明>`，随后继续 `claim`。
 5. `idle`：后台执行 `wait --minutes 10` 并轮询；期间不持续调用模型。返回 `idle` 后重新 `claim`。
 6. `stopped`：执行 `deactivate` 并退出。停止只阻止开始新任务，不中断当前任务。
-7. 退 4：重新同步并检查状态，不重复实施。
+7. 遇到退出码 4 或 `task.contended`：重新同步并检查状态，不重复实施；唯一登记属于其他工具时等待，不抢占。
 8. 实施失败时执行 `fail <任务ID> --reason <原因>` 并停止；保留现场，人工处理后用 `/taskpilot retry <任务ID>`。
 
 ## 安全约束
 
 - 不启动第二个 Agent、daemon 或独立 Qoder/Cursor 进程。
+- 不绕过核心直接编辑状态文件；任务散列码不匹配时停止并报告 `task.changed`。
 - 不使用 `git add -A`，不 stash、restore、clean、强推或自动解决冲突。
 - 不伪造门禁结果；验证以目标项目规则和真实命令输出为准。
 - IDE 会话关闭时循环停止，下次调用从持久化状态继续。
