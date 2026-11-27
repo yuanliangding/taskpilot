@@ -110,6 +110,7 @@ class TestCursor:
         assert target.is_dir() and not target.is_symlink()
         assert wrapper.is_file()
         assert "TASKPILOT_HOST=cursor" in wrapper.read_text(encoding="utf-8")
+        assert "自动创建并提交推送" in wrapper.read_text(encoding="utf-8")
         assert (target / "scripts/task_runner.py").is_file()
         removed = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
         assert removed.returncode == 0, removed.stderr
@@ -377,9 +378,11 @@ class TestPackaging:
         command = (SOURCE / "commands/taskpilot.md").read_text(encoding="utf-8")
         assert "TASKPILOT_HOST=qoder" in command
         assert "resume" in command and "stop" in command
+        assert "init --commit" in command
         skill = (SOURCE / "skills/taskpilot/SKILL.md").read_text(encoding="utf-8")
         assert skill.startswith("---\n") and "name: taskpilot" in skill
         assert "resume" in skill and "stop" in skill
+        assert "init --commit" in skill
         assert len(skill.splitlines()) < 500
         launcher = SOURCE / "bin/taskpilot"
         result = subprocess.run([sys.executable, str(launcher), "--help"], capture_output=True, text=True)

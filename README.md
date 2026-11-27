@@ -128,19 +128,21 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## 第一次使用
 
-启动前请确认：当前分支不是 detached HEAD、已跟踪远端分支、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。
+启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、工作区干净，且没有进行中的 merge / rebase / cherry-pick。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `.taskpilot.toml` 中配置的 remote。
 
-### 1. 初始化项目
+### 直接启动（推荐）
 
-在目标项目根目录执行：
+在 Qoder 或 Cursor 对话中执行：
 
-```bash
-python3 /path/to/taskpilot/scripts/task_runner.py init
+```text
+/taskpilot start
 ```
 
-会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，拒绝覆盖已有文件。
+如果项目尚未初始化，任务精灵会自动检测并执行 `init --commit`：创建配置、任务、状态与路由文件，仅提交这五个文件并推送到 `origin`，然后继续启动。无需手工初始化或第一次提交推送。已有未推送提交或 `post-commit` Hook 时会拒绝自动初始化，避免顺带发布或触发项目逻辑。
 
-### 2. 写入任务
+若初始化提交成功但推送失败，本地提交会保留；按错误提示中的 `git push` 命令重试后，再执行 `/taskpilot start`。
+
+### 写入任务
 
 编辑 `taskpilot/tasks.md`，每行一个不可变任务：
 
@@ -150,25 +152,17 @@ TASK-0002 | 修复移动端导航栏遮挡问题
 TASK-0003 | 更新安装文档
 ```
 
-只能追加新 ID，不要修改、删除或重编号已有任务。
+只能追加新 ID，不要修改、删除或重编号已有任务。保存后提交推送；正在运行的队列会在下次同步时读取到新任务。
 
-### 3. 提交并推送初始文件
+### 手动初始化（可选）
+
+也可以在项目根目录直接执行：
 
 ```bash
-git add .taskpilot.toml taskpilot/
-git commit -m "chore: 初始化 TaskPilot 任务队列"
-git push
+python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 ```
 
-### 4. 启动
-
-在 Qoder 或 Cursor 对话中：
-
-```text
-/taskpilot start
-```
-
-也可以直接使用 `/taskpilot`。Agent 会激活会话、领取任务、实施、验证，然后继续下一个任务。
+会创建 `.taskpilot.toml`、`taskpilot/tasks.md`、`taskpilot/status.md`、`taskpilot/agents.toml` 和 `taskpilot/routing.toml`，并自动提交推送。只执行 `init` 而不添加 `--commit` 时仅创建文件，由你自行提交。
 
 ---
 
@@ -176,10 +170,10 @@ git push
 
 | 对话命令 | 作用 |
 | --- | --- |
-| `/taskpilot start` | 启动或继续队列；如果处于停止状态，会先恢复 |
+| `/taskpilot start` | 启动或继续队列；未初始化时自动创建并提交推送，停止状态下会先恢复 |
 | `/taskpilot status` | 只读查看分支、工作区、停止信号和任务计数 |
 | `/taskpilot stop` | 发布停止信号，不再开始新任务；空闲时同时停用会话 |
-| `/taskpilot resume` | 清除停止信号并继续队列 |
+| `/taskpilot resume` | 恢复已初始化且处于停止状态的队列；未初始化时不会自动创建项目 |
 | `/taskpilot retry TASK-0001` | 重试指定失败任务 |
 
 ### 停止语义
@@ -199,6 +193,7 @@ git push
 
 ```bash
 python3 /path/to/taskpilot/scripts/task_runner.py status
+python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 python3 /path/to/taskpilot/scripts/task_runner.py activate
 python3 /path/to/taskpilot/scripts/task_runner.py claim
 python3 /path/to/taskpilot/scripts/task_runner.py stop

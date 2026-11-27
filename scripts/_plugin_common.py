@@ -154,7 +154,7 @@ def cursor_wrapper(core: Path) -> str:
         "---\ndescription: 启动、查看或控制 TaskPilot 任务队列\n---\n\n"
         "使用 TaskPilot Skill，通过以下核心执行用户请求：\n\n"
         f"`TASKPILOT_HOST=cursor \"{interpreter}\" \"{core}\" <命令> --repo <项目根>`\n\n"
-        "保留调用方已设置的 TASKPILOT_PROFILE；无参数或 start 时激活并循环执行，status 只读查看，stop 发布停止信号并在空闲时停用，resume 清除停止信号后继续，retry TASK 重试。\n"
+        "保留调用方已设置的 TASKPILOT_PROFILE；无参数或 start 时未初始化会自动创建并提交推送，然后激活并循环执行，status 只读查看，stop 发布停止信号并在空闲时停用，resume 清除停止信号后继续，retry TASK 重试。\n"
     )
 
 

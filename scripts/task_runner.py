@@ -438,7 +438,7 @@ class Git:
         if local == remote:
             return
         self.pull()
-        self.run("push", config.remote, "HEAD")
+        self.run("push", config.remote, f"HEAD:refs/heads/{self.upstream_branch(config)}")
 
     def branch(self) -> str:
         return self.run("symbolic-ref", "--short", "HEAD")
@@ -671,13 +671,33 @@ def _pending_task(tasks: list[Task], rows: list[Status]) -> Task | None:
 
 def init_project(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
+    git = Git(root)
+    commit = bool(getattr(args, "commit", False))
+    if commit:
+        git.require_ready()
+        upstream = git.run(
+            "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
+        )
+        if not upstream.startswith("origin/"):
+            raise TaskPilotError("git.upstream", "自动初始化要求当前分支跟踪 origin 的 upstream", 3)
+        git.run("fetch", "origin")
+        ahead = int(git.run("rev-list", "--count", f"{upstream}..HEAD"))
+        if ahead:
+            raise TaskPilotError(
+                "git.unpushed",
+                "本地分支有尚未推送的提交；请先明确处理，再自动初始化",
+                3,
+            )
+        hook = hook_path(root, git)
+        if hook.exists() or hook.is_symlink():
+            raise TaskPilotError("hook.exists", "已存在 post-commit Hook，拒绝自动初始化", 3)
     tasks = _inside(root, args.tasks, "tasks")
     status = _inside(root, args.status, "status")
     sidecar = tasks.parent.relative_to(root)
     agents = _inside(root, getattr(args, "agents", str(sidecar / "agents.toml")), "agents")
     routing = _inside(root, getattr(args, "routing", str(sidecar / "routing.toml")), "routing")
     targets = [root / CONFIG_NAME, tasks, status, agents, routing]
-    Git(root).require_trackable(*targets)
+    git.require_trackable(*targets)
     if len(set(targets)) != len(targets):
         raise TaskPilotError("init.paths", "任务、状态与路由文件路径必须互不相同")
     for path in targets:
@@ -688,11 +708,57 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     config_text = config_text.replace(json.dumps(DEFAULT_TASKS), json.dumps(args.tasks, ensure_ascii=False))
     config_text = config_text.replace(json.dumps(DEFAULT_STATUS), json.dumps(args.status, ensure_ascii=False))
     atomic_write(targets[0], config_text)
-    atomic_write(targets[1], (template / "tasks.md").read_text(encoding="utf-8"))
-    atomic_write(targets[2], (template / "status.md").read_text(encoding="utf-8"))
-    atomic_write(targets[3], (template / "agents.toml").read_text(encoding="utf-8"))
-    atomic_write(targets[4], (template / "routing.toml").read_text(encoding="utf-8"))
-    return {"result": "initialized", "config": CONFIG_NAME}
+    contents = [
+        (template / "tasks.md").read_text(encoding="utf-8"),
+        (template / "status.md").read_text(encoding="utf-8"),
+        (template / "agents.toml").read_text(encoding="utf-8"),
+        (template / "routing.toml").read_text(encoding="utf-8"),
+    ]
+    for path, content in zip(targets[1:], contents, strict=True):
+        atomic_write(path, content)
+    result = {"result": "initialized", "config": CONFIG_NAME}
+    if commit:
+        relative = [path.relative_to(root).as_posix() for path in targets]
+        try:
+            git.run("add", "--", *relative)
+            git.run("commit", "--only", "-m", "chore: 初始化 Agent任务精灵", "--", *relative)
+        except TaskPilotError as exc:
+            for path, content in zip(targets, [config_text, *contents], strict=True):
+                try:
+                    unchanged = not path.is_symlink() and path.read_text(encoding="utf-8") == content
+                except OSError:
+                    unchanged = False
+                if unchanged:
+                    git.run("reset", "--", path.relative_to(root).as_posix(), check=False)
+                    path.unlink()
+            raise TaskPilotError("init.commit_failed", f"初始化提交失败：{exc}", 3) from exc
+        commit_id = git.run("rev-parse", "--short", "HEAD")
+        branch = git.run(
+            "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"
+        ).removeprefix("origin/")
+        try:
+            git.push(Config.load(root))
+        except TaskPilotError as exc:
+            rebase_paths = []
+            for marker in ("rebase-merge", "rebase-apply"):
+                path = Path(git.run("rev-parse", "--git-path", marker))
+                rebase_paths.append(path if path.is_absolute() else root / path)
+            if any(path.exists() for path in rebase_paths):
+                message = (
+                    f"初始化已提交（{commit_id}），但同步远端时发生 rebase 冲突；"
+                    "请执行 git rebase --continue 或 git rebase --abort，再重新启动"
+                )
+            else:
+                message = (
+                    f"初始化已提交（{commit_id}）但未推送；请检查远端后执行 "
+                    f"git push origin HEAD:refs/heads/{branch}，再重新启动"
+                )
+            raise TaskPilotError("init.push_failed", message, 3) from exc
+        result.update({
+            "committed": "true", "pushed": "true",
+            "commit": commit_id,
+        })
+    return result
 
 
 def status_project(args: argparse.Namespace) -> dict[str, Any]:
@@ -1187,6 +1253,7 @@ def parser() -> argparse.ArgumentParser:
         if name == "init":
             command.add_argument("--tasks", default=DEFAULT_TASKS)
             command.add_argument("--status", default=DEFAULT_STATUS)
+            command.add_argument("--commit", action="store_true", help="创建后自动提交并推送初始文件")
         if name in ("complete", "fail", "retry"):
             command.add_argument("task", metavar="TASK")
         if name == "complete":

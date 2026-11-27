@@ -7,10 +7,10 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 默认动作：
 
-- 无参数或 `start`：若存在停止信号先执行 `resume`，再激活并循环执行未完成任务。
+- 无参数或 `start`：未初始化时自动执行 `init --commit`；若存在停止信号先执行 `resume`，再激活并循环执行未完成任务。
 - `status`：只读显示队列与 Git 状态。
 - `stop`：执行 `stop` 发布停止信号；无进行中任务时继续 `deactivate`，有进行中任务时等待其完成。
-- `resume`：执行 `resume` 清除停止信号，再激活并循环执行。
+- `resume`：仅恢复已初始化项目；执行 `resume` 清除停止信号，再激活并循环执行。未初始化时报告尚未初始化，不修改项目。
 - `retry TASK-0001`：重试指定失败任务。
 
 核心位于插件根目录 `scripts/task_runner.py`。执行核心命令时设置 `TASKPILOT_HOST=qoder`；调用方已设置 `TASKPILOT_PROFILE` 时必须保留。不要复制核心逻辑，不要启动独立 Agent。

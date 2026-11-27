@@ -15,13 +15,15 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 ## 启动前
 
 1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则。
-2. 执行 `status`。缺少 `.taskpilot.toml` 时先 `init`，并请用户提交推送初始配置、任务、状态与路由文件；旧项目仍使用其配置路径。
-3. 工作区不干净、存在进行中的 Git 操作或已有 `post-commit` Hook 时如实报告阻断，不代用户处理改动。
-4. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数、`start` 或 `resume` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，然后进入循环。
+2. 执行 `status`。缺少 `.taskpilot.toml` 时先不修改项目；`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化。旧项目仍使用其配置路径。
+3. 自动初始化前确认：工作区干净、当前分支不是 detached HEAD、已跟踪 `origin` upstream、没有尚未推送的本地提交、已配置 Git 作者身份、没有进行中的 Git 操作，也不存在 `post-commit` Hook。已初始化项目启动前确认工作区干净、分支与 Git 状态正常，并跟踪配置的 remote。不代用户处理这些阻断。
+4. 缺少 `.taskpilot.toml` 且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；成功后重新执行 `status`。
+5. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数或 `start` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，然后进入循环。
 
 ## 启动、停止与恢复
 
-- `start`、无参数或 `resume`：需要时先 `resume`，再 `activate`，随后进入循环。
+- `start` 或无参数：未初始化时先执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入循环。
+- `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入循环。
 - `status`：只执行 `status`，不激活、不领取。
 - `stop`：先执行 `stop` 发布精确停止信号，再执行 `status`。若 `current=-`，继续 `deactivate`；若有进行中任务，不中断它，待其完成或失败后由循环执行 `deactivate` 并退出。
 - `retry TASK-0001`：按任务参数执行 `retry`，然后重新进入循环。

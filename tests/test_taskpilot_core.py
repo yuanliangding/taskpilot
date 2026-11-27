@@ -193,12 +193,223 @@ class TestFormats:
                 tmp_path, "init", tasks="ignored/tasks.md", status="ignored/status.md"
             ))
 
+    def test_init_commit_flag_is_parsed(self) -> None:
+        assert core.parser().parse_args(["init", "--commit"]).commit is True
+
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
 
 
 class TestLifecycle:
+    def test_init_commit_creates_pushes_and_allows_activate(self, tmp_path: Path) -> None:
+        bare = tmp_path / "remote.git"
+        bare.mkdir()
+        git(bare, "init", "--bare")
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        seed = tmp_path / "seed"
+        seed.mkdir()
+        git(seed, "init", "-b", "main")
+        git(seed, "config", "user.name", "TaskPilot Test")
+        git(seed, "config", "user.email", "taskpilot@example.invalid")
+        (seed / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(seed, "test: seed")
+        git(seed, "remote", "add", "origin", str(bare))
+        git(seed, "push", "-u", "origin", "main")
+        repo = clone(bare, "worker", tmp_path)
+
+        result = core.init_project(args(repo, "init", commit=True))
+
+        assert result["committed"] == "true" and result["pushed"] == "true"
+        assert (repo / core.CONFIG_NAME).is_file()
+        assert (repo / "docs/tasks/tasks.md").is_file()
+        assert (repo / "docs/tasks/agents.toml").is_file()
+        assert (repo / "docs/tasks/routing.toml").is_file()
+        assert git(repo, "status", "--porcelain") == ""
+        assert git(repo, "rev-parse", "HEAD") == git(bare, "rev-parse", "main")
+        assert "初始化 Agent任务精灵" in git(repo, "show", "-s", "--format=%B", "HEAD")
+        assert core.activate(args(repo, "activate"))["result"] == "active"
+
+    @pytest.mark.parametrize("staged", [False, True])
+    def test_init_commit_rejects_dirty_worktree(self, tmp_path: Path, staged: bool) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        git(repo, "init", "-b", "main")
+        git(repo, "config", "user.name", "TaskPilot Test")
+        git(repo, "config", "user.email", "taskpilot@example.invalid")
+        (repo / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(repo, "test: seed")
+        (repo / "dirty.txt").write_text("keep\n", encoding="utf-8")
+        if staged:
+            git(repo, "add", "dirty.txt")
+        with pytest.raises(core.TaskPilotError, match="不干净"):
+            core.init_project(args(repo, "init", commit=True))
+        assert not (repo / core.CONFIG_NAME).exists()
+
+    def test_init_commit_requires_origin_upstream(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        git(repo, "init", "-b", "main")
+        git(repo, "config", "user.name", "TaskPilot Test")
+        git(repo, "config", "user.email", "taskpilot@example.invalid")
+        (repo / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(repo, "test: seed")
+        with pytest.raises(core.TaskPilotError, match="origin"):
+            core.init_project(args(repo, "init", commit=True))
+        assert not (repo / core.CONFIG_NAME).exists()
+
+    def test_init_commit_rejects_existing_post_commit_hook(self, tmp_path: Path) -> None:
+        bare = tmp_path / "remote.git"
+        bare.mkdir()
+        git(bare, "init", "--bare")
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        seed = tmp_path / "seed"
+        seed.mkdir()
+        git(seed, "init", "-b", "main")
+        git(seed, "config", "user.name", "TaskPilot Test")
+        git(seed, "config", "user.email", "taskpilot@example.invalid")
+        (seed / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(seed, "test: seed")
+        git(seed, "remote", "add", "origin", str(bare))
+        git(seed, "push", "-u", "origin", "main")
+        repo = clone(bare, "worker", tmp_path)
+        hook = repo / ".git/hooks/post-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+
+        with pytest.raises(core.TaskPilotError, match="post-commit"):
+            core.init_project(args(repo, "init", commit=True))
+        assert not (repo / core.CONFIG_NAME).exists()
+
+    def test_init_commit_rejects_unpushed_local_commits(self, tmp_path: Path) -> None:
+        bare = tmp_path / "remote.git"
+        bare.mkdir()
+        git(bare, "init", "--bare")
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        seed = tmp_path / "seed"
+        seed.mkdir()
+        git(seed, "init", "-b", "main")
+        git(seed, "config", "user.name", "TaskPilot Test")
+        git(seed, "config", "user.email", "taskpilot@example.invalid")
+        (seed / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(seed, "test: seed")
+        git(seed, "remote", "add", "origin", str(bare))
+        git(seed, "push", "-u", "origin", "main")
+        repo = clone(bare, "worker", tmp_path)
+        (repo / "local.txt").write_text("local\n", encoding="utf-8")
+        commit(repo, "feat: local only")
+
+        with pytest.raises(core.TaskPilotError, match="尚未推送"):
+            core.init_project(args(repo, "init", commit=True))
+        assert not (repo / core.CONFIG_NAME).exists()
+        assert git(bare, "rev-parse", "main") != git(repo, "rev-parse", "HEAD")
+
+    @pytest.mark.parametrize("failed_command", ["add", "commit"])
+    def test_init_commit_failure_cleans_unchanged_templates(
+        self, remote: Path, tmp_path: Path, monkeypatch, failed_command: str
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+        ):
+            (repo / name).unlink()
+        commit(repo, "test: remove taskpilot config")
+        git(repo, "push")
+        original = core.Git.run
+
+        def fail_command(git_instance: Any, *command: str, **kwargs: object) -> str:
+            if command and command[0] == failed_command:
+                raise core.TaskPilotError("git.command", "injected failure", 3)
+            return original(git_instance, *command, **kwargs)
+
+        monkeypatch.setattr(core.Git, "run", fail_command)
+        with pytest.raises(core.TaskPilotError, match="初始化提交失败"):
+            core.init_project(args(repo, "init", commit=True))
+        assert git(repo, "status", "--porcelain") == ""
+        assert not (repo / core.CONFIG_NAME).exists()
+        assert not (repo / "docs/tasks/agents.toml").exists()
+
+    def test_init_push_failure_preserves_local_commit_with_recovery_hint(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+        ):
+            (repo / name).unlink()
+        commit(repo, "test: remove taskpilot config")
+        git(repo, "push")
+
+        def fail_push(git_instance: Any, *command: str, **kwargs: object) -> str:
+            if command and command[0] == "push":
+                raise core.TaskPilotError("git.command", "injected push failure", 3)
+            return original(git_instance, *command, **kwargs)
+
+        original = core.Git.run
+        monkeypatch.setattr(core.Git, "run", fail_push)
+        with pytest.raises(core.TaskPilotError, match="已提交.*未推送") as caught:
+            core.init_project(args(repo, "init", commit=True))
+        assert "git push origin HEAD:refs/heads/main" in str(caught.value)
+        assert git(repo, "status", "--porcelain") == ""
+        assert "初始化 Agent任务精灵" in git(repo, "show", "-s", "--format=%B", "HEAD")
+        assert git(remote, "show", "main:.taskpilot.toml", check=False) == ""
+
+    def test_init_rebase_conflict_reports_safe_recovery(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+        ):
+            (repo / name).unlink()
+        commit(repo, "test: remove taskpilot config")
+        git(repo, "push")
+
+        def fail_during_rebase(git_instance: Any, config: Any) -> str:
+            path = Path(git_instance.run("rev-parse", "--git-path", "rebase-merge"))
+            if not path.is_absolute():
+                path = repo / path
+            path.mkdir()
+            raise core.TaskPilotError("git.command", "injected rebase conflict", 3)
+
+        monkeypatch.setattr(core.Git, "push", fail_during_rebase)
+        with pytest.raises(core.TaskPilotError, match="rebase --continue.*rebase --abort") as caught:
+            core.init_project(args(repo, "init", commit=True))
+        assert caught.value.code == "init.push_failed"
+        assert "git push origin" not in str(caught.value)
+
+    def test_init_commit_only_includes_target_paths(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.CONFIG_NAME, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+        ):
+            (repo / name).unlink()
+        (repo / "README.md").write_text("seed\n", encoding="utf-8")
+        commit(repo, "test: remove taskpilot config")
+        git(repo, "push")
+        original = core.Git.run
+        injected = False
+
+        def stage_other_file(git_instance: Any, *command: str, **kwargs: object) -> str:
+            nonlocal injected
+            result = original(git_instance, *command, **kwargs)
+            if command and command[0] == "add" and not injected:
+                injected = True
+                (repo / "README.md").write_text("do not commit\n", encoding="utf-8")
+                original(git_instance, "add", "README.md")
+            return result
+
+        monkeypatch.setattr(core.Git, "run", stage_other_file)
+        core.init_project(args(repo, "init", commit=True))
+        assert "do not commit" not in git(repo, "show", "HEAD:README.md")
+        assert "do not commit" in git(repo, "show", ":README.md")
+
     def test_claim_business_commit_complete_and_idle(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
         activate(repo)
@@ -479,9 +690,14 @@ class TestLifecycle:
         rows = status_rows(first)
         assert sum(row.state == "进行中" and row.task_id == "TASK-0001" for row in rows) == 1
 
-    def test_non_fast_forward_push_rebases_and_retries(self, remote: Path, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("renamed", [False, True])
+    def test_non_fast_forward_push_rebases_and_retries(
+        self, remote: Path, tmp_path: Path, renamed: bool
+    ) -> None:
         repo = clone(remote, "worker", tmp_path)
         writer = clone(remote, "writer", tmp_path)
+        if renamed:
+            git(repo, "branch", "-m", "worker")
         (repo / "local.txt").write_text("local\n", encoding="utf-8")
         commit(repo, "feat: local change")
         (writer / "remote.txt").write_text("remote\n", encoding="utf-8")
@@ -491,6 +707,7 @@ class TestLifecycle:
         assert git(repo, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
         git(repo, "merge-base", "--is-ancestor", remote_commit, "HEAD")
         assert (repo / "local.txt").is_file() and (repo / "remote.txt").is_file()
+        assert git(remote, "show-ref", "--verify", "refs/heads/worker", check=False) == ""
 
     def test_rebase_conflict_is_preserved_without_auto_resolution(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
