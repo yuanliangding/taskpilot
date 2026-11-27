@@ -789,14 +789,31 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def _queue_counts(tasks: list[Task], rows: list[Status]) -> dict[str, int]:
+    counts = {state: sum(row.state == state for row in rows) for state in (*STATES, "待执行")}
+    counts["待执行"] += sum(not _task_rows(rows, task.task_id) for task in tasks)
+    return counts
+
+
+def _idle_result(tasks: list[Task], rows: list[Status], **extra: Any) -> dict[str, Any]:
+    current = next((row.task_id for row in rows if row.state == "进行中"), "-")
+    return {
+        "result": "idle",
+        "count": len(tasks),
+        "total": len(tasks),
+        "current": current,
+        **_queue_counts(tasks, rows),
+        **extra,
+    }
+
+
 def status_project(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     config = Config.load(root)
     git = Git(root)
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
-    counts = {state: sum(row.state == state for row in rows) for state in (*STATES, "待执行")}
-    counts["待执行"] += sum(not _task_rows(rows, task.task_id) for task in tasks)
+    counts = _queue_counts(tasks, rows)
     current = next((row.task_id for row in rows if row.state == "进行中"), "-")
     branch = git.run("symbolic-ref", "--short", "HEAD", check=False) or "detached"
     return {
@@ -1064,13 +1081,13 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
         return {"result": "stopped"}
     pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
     if pending is None:
-        return {"result": "idle", "count": len(tasks), **routing_info}
+        return _idle_result(tasks, rows, **routing_info)
     try:
         claimed = _claim_task(config, git, pending, executor, routing)
     except _StopRequested:
         return {"result": "stopped"}
     if claimed is None:
-        return {"result": "idle", "count": len(tasks)}
+        return _idle_result(tasks, rows)
     task, commit, routing_digest = claimed
     session.setdefault("claims", {})[task.task_id] = {
         "digest": task.digest, "claim_commit": commit, "description": task.description,
@@ -1266,7 +1283,7 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
         _pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return {"result": "idle", "minutes": minutes}
+            return _idle_result(tasks, rows, minutes=minutes)
         delay = min(config.poll_seconds, remaining, routing_info.get("next_retry_after", config.poll_seconds))
         time.sleep(max(1, delay))
 

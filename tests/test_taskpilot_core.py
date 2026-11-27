@@ -446,7 +446,10 @@ class TestLifecycle:
         assert core.claim(args(repo, "claim"))["task"] == "TASK-0002"
         core.fail(args(repo, "fail", task="TASK-0002", reason="缺少输入"))
         assert status_rows(repo)[1].state == "失败"
-        assert core.claim(args(repo, "claim"))["result"] == "idle"
+        idle = core.claim(args(repo, "claim"))
+        assert idle["result"] == "idle"
+        assert idle["total"] == 2 and idle["已完成"] == 1 and idle["失败"] == 1
+        assert idle["待执行"] == 0 and idle["current"] == "-"
         assert core.retry(args(repo, "retry", task="TASK-0002"))["result"] == "retried"
         assert status_rows(repo)[1].state == "待执行"
         assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
@@ -657,6 +660,19 @@ class TestLifecycle:
         assert core.claim(args(repo, "claim"))["result"] == "stopped"
         assert core.Git(remote).stop_signal("main") == "stop"
         assert all(row.state != "进行中" for row in status_rows(repo))
+
+    def test_wait_idle_reports_queue_counts(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        clock = iter((0.0, 61.0))
+        monkeypatch.setattr(core.time, "monotonic", lambda: next(clock))
+        monkeypatch.setattr(core.time, "sleep", lambda _seconds: None)
+
+        result = core.wait_for_tasks(args(repo, "wait", minutes=1))
+
+        assert result["result"] == "idle" and result["minutes"] == 1
+        assert result["total"] == 2 and result["待执行"] == 2
+        assert result["已完成"] == 0 and result["current"] == "-"
 
     def test_wait_detects_remote_stop_after_fetch(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
         repo = clone(remote, "worker", tmp_path)
