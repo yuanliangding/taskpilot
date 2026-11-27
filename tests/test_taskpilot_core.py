@@ -392,6 +392,9 @@ class TestFormats:
     def test_cleanup_dry_run_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["cleanup", "--dry-run"]).dry_run is True
 
+    def test_status_bar_flag_is_parsed(self) -> None:
+        assert core.parser().parse_args(["status", "--bar"]).bar is True
+
     def test_cleanup_recover_stale_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["cleanup", "--recover-stale"]).recover_stale is True
 
@@ -485,6 +488,7 @@ class TestCleanup:
         assert not (directory / "session.json").exists()
         assert not (directory / "control.json").exists()
         assert not (directory / "control-ack.json").exists()
+        assert not (directory / "runtime.json").exists()
         assert not temporary.exists()
         assert unknown.read_text(encoding="utf-8") == "keep"
         assert (repo / "docs/tasks/tasks.md").is_file()
@@ -1528,7 +1532,9 @@ class TestLifecycle:
         added = False
         clock = controllable_clock(monkeypatch)
 
-        def add_remote_task(_seconds: float) -> None:
+        def add_remote_task(seconds: float) -> None:
+            if seconds != core.LOCAL_STOP_INTERVAL:
+                return
             nonlocal added
             assert not added, "持续轮询应在发现新任务后返回 ready"
             added = True
@@ -1677,6 +1683,53 @@ class TestLifecycle:
         assert first["run_id"] == second["run_id"]
         directory = core.state_dir(repo, core.Git(repo))
         assert core.load_session(directory)["run_id"] == first["run_id"]
+
+    def test_status_bar_distinguishes_working_waiting_offline_and_inactive(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        inactive = core.status_project(args(repo, "status"))
+        assert inactive["session"] == "inactive" and inactive["runtime"] == "inactive"
+        assert "未激活" in core.format_status_bar(inactive)
+
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        registry = core.RuntimeRegistry(directory, run_id, session_path=directory / "session.json")
+        assert registry.register("sleeping")
+        waiting = core.status_project(args(repo, "status"))
+        assert waiting["runtime"] == "waiting"
+        assert "等待任务" in core.format_status_bar(waiting)
+        registry.unregister()
+
+        offline = core.status_project(args(repo, "status"))
+        assert offline["runtime"] == "offline"
+        assert "循环离线" in core.format_status_bar(offline)
+
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+        working = core.status_project(args(repo, "status"))
+        assert working["runtime"] == "working" and working["current"] == "TASK-0001"
+        assert "执行中 TASK-0001" in core.format_status_bar(working)
+
+    def test_status_reports_stale_heartbeat(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        registry = core.RuntimeRegistry(directory, run_id, session_path=directory / "session.json")
+        assert registry.register("sleeping")
+        try:
+            path = directory / "runtime.json"
+            runtime = core.json.loads(path.read_text(encoding="utf-8"))
+            runtime["heartbeat"] = 0
+            core.atomic_write(path, core.json.dumps(runtime) + "\n")
+
+            status = core.status_project(args(repo, "status"))
+
+            assert status["runner_state"] == "unresponsive" and status["runtime"] == "stalled"
+            assert "心跳超时" in core.format_status_bar(status)
+        finally:
+            registry.unregister()
 
     def test_activate_resumes_persistent_session(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)

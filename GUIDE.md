@@ -217,7 +217,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 | 对话命令 | 作用 |
 | --- | --- |
 | `/taskpilot start` | 启动或继续队列；配置缺失且旧会话确认失效时先安全清理，再创建并仅提交推送初始文件，停止状态下会先恢复；之后持续轮询远端 |
-| `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数 |
+| `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数；`status --bar` 只显示一行状态栏 |
 | `/taskpilot stop` | 发布本地快速停止请求和 Git 停止信号；等待进程退出后停用会话 |
 | `/taskpilot stop --force` | 强制终止已验证的 TaskPilot `wait` 进程树 |
 | `/taskpilot abort` | 发布本地/远端中止信号；等待返回 `aborted` 后退出 |
@@ -253,12 +253,23 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 
 旧 `run_id` 的命令返回 `session.stale`，不得继续操作新会话。`deactivate` 和 `cleanup` 遇到仍注册的等待进程会返回 `runner.active` 或保留 `runtime.active`，不会删除运行态。
 
+### 运行状态栏
+
+`/taskpilot status` 只展示一行摘要，不展开详细表格：
+
+```text
+TaskPilot | 等待任务 | 待执行 1 · 进行中 0 · 已完成 1 · 失败 0 | 活动 刚刚
+```
+
+状态栏会区分 `执行中`、`等待任务`、`循环离线`、`已暂停` 和 `未激活`。`循环离线` 表示本地会话仍已激活，但当前没有 IDE 执行循环或心跳；此时远端新增任务不会被自动领取，需要重新执行 `/taskpilot start` 或 `/taskpilot resume`。
+
 ### 直接使用精灵核心
 
 如果不通过 slash 命令，也可以直接运行精灵核心：
 
 ```bash
 python3 /path/to/taskpilot/scripts/task_runner.py status
+python3 /path/to/taskpilot/scripts/task_runner.py status --bar
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 python3 /path/to/taskpilot/scripts/task_runner.py activate
 python3 /path/to/taskpilot/scripts/task_runner.py claim --run-id <activate.run_id>

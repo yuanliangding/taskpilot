@@ -608,6 +608,8 @@ class TestRoutingLifecycle:
         monkeypatch.setattr(core.time, "monotonic", lambda: clock[0])
 
         def advance_clock(seconds: float) -> None:
+            if seconds != core.LOCAL_STOP_INTERVAL:
+                return
             sleeps.append(seconds)
             clock[0] += seconds
             if clock[0] >= 60:

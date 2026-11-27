@@ -217,7 +217,7 @@ The description file can be a complete Markdown document with background, goals,
 | Conversation command | Purpose |
 | --- | --- |
 | `/taskpilot start` | Start or resume the queue; safely remove a proven orphaned session when configuration is missing, then create, commit, and push only initial files, resume first if stopped, and keep polling |
-| `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts |
+| `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts; `status --bar` shows only the one-line bar |
 | `/taskpilot stop` | Publish a prompt local stop request and Git stop signal; deactivate after the wait process exits |
 | `/taskpilot stop --force` | Forcibly terminate a verified TaskPilot `wait` process tree |
 | `/taskpilot abort` | Publish a local/remote abort signal; leave the loop after `wait` returns `aborted` |
@@ -253,12 +253,23 @@ Both `start` and `resume` run continuously after one invocation. While idle, the
 
 Commands carrying an old `run_id` return `session.stale` and must not operate the new session. `deactivate` and `cleanup` preserve runtime state when a wait process is still registered, returning `runner.active` or preserving with `runtime.active`.
 
+### Runtime Status Bar
+
+`/taskpilot status` prints one compact line instead of a detailed table:
+
+```text
+TaskPilot | Waiting for tasks | Pending 1 · Running 0 · Completed 1 · Failed 0 | Active just now
+```
+
+The bar distinguishes running, waiting, loop offline, paused, and inactive states. `Loop offline` means the local session is still active but no IDE loop or heartbeat is running; remote tasks will not be claimed until you run `/taskpilot start` or `/taskpilot resume` again.
+
 ### Use the Core Directly
 
 If you do not want to use the slash command, you can run the core directly:
 
 ```bash
 python3 /path/to/taskpilot/scripts/task_runner.py status
+python3 /path/to/taskpilot/scripts/task_runner.py status --bar
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 python3 /path/to/taskpilot/scripts/task_runner.py activate
 python3 /path/to/taskpilot/scripts/task_runner.py claim --run-id <activate.run_id>

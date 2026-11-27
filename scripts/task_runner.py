@@ -849,6 +849,42 @@ def save_session(
     atomic_write(directory / "session.json", json.dumps(session, ensure_ascii=False, indent=2) + "\n")
 
 
+def _runtime_label(state: Any, phase: Any, current: str, stopped: bool) -> str:
+    if stopped or state == "stopped":
+        return "stopped"
+    if current != "-":
+        return "working"
+    if state == "running":
+        return {"polling": "polling", "sleeping": "waiting", "active": "waiting"}.get(
+            phase, "waiting"
+        )
+    return {"unresponsive": "stalled", "unregistered": "offline"}.get(state, "unknown")
+
+
+def format_status_bar(info: dict[str, Any]) -> str:
+    runtime = info.get("runtime", "unknown")
+    current = info.get("current", "-")
+    labels = {
+        "working": f"执行中 {current}" if current != "-" else "执行中",
+        "waiting": "等待任务",
+        "claiming": "领取任务",
+        "polling": "检查远端",
+        "finishing": "收尾中",
+        "ready": "已激活",
+        "offline": "循环离线",
+        "stalled": "心跳超时",
+        "stopped": "已暂停",
+        "inactive": "未激活",
+        "unknown": "状态未知",
+    }
+    label = labels.get(runtime, "状态未知")
+    queue = (
+        f"待执行 {info.get('待执行', 0)} · 进行中 {info.get('进行中', 0)} · "
+        f"已完成 {info.get('已完成', 0)} · 失败 {info.get('失败', 0)}"
+    )
+    return " | ".join(("TaskPilot", label, queue))
+
+
 @dataclass(frozen=True)
 class Project:
     """Resolve user input to the execution worktree without moving the user's checkout."""
@@ -1288,6 +1324,11 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     runtime = runtime_status(project.directory, run_id)
     stop_control = control_status(project.directory, run_id)
     signal = git.stop_signal(stop_ref)
+    session_state = "active" if session is not None and session.get("active") is True else "inactive"
+    runtime_label = (
+        "inactive" if session_state == "inactive"
+        else _runtime_label(runtime["state"], runtime.get("phase"), current, signal != "run")
+    )
     return _workspace_result(project, {
         "result": "status",
         "tasks": config.tasks.relative_to(project.root).as_posix(),
@@ -1302,6 +1343,8 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
         "control_signal": signal,
         "run_id": run_id if run_id is not None else "-",
         "runner_state": runtime["state"],
+        "session": session_state,
+        "runtime": runtime_label,
         **{key: value for key, value in runtime.items() if key != "state"},
         **stop_control,
         "current": current,
@@ -2033,8 +2076,10 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
             routing = _routing_for_session(config, tasks, session)
             pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
             if until_task and pending is not None:
+                registry.heartbeat("claiming")
                 result = _idle_result(tasks, rows, **routing_info)
                 result["result"] = "ready"
+                result["next_task"] = pending.task_id
                 return result
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
@@ -2107,6 +2152,8 @@ def parser() -> argparse.ArgumentParser:
                 "--recover-stale", action="store_true",
                 help="配置已删除且旧会话无任务、无现场时，清理失效的活动会话",
             )
+        if name == "status":
+            command.add_argument("--bar", action="store_true", help="只输出一行运行状态栏")
         if name == "stop":
             command.add_argument("--force", action="store_true", help="强制终止已注册的 TaskPilot wait 进程")
         if name == "init":
@@ -2144,7 +2191,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "hook":
             return run_hook()
         output = handlers[args.command](args)
-        print(" ".join(f"{key}={_output_value(value)}" for key, value in output.items()))
+        if args.command == "status" and getattr(args, "bar", False):
+            print(format_status_bar(output))
+        else:
+            print(" ".join(f"{key}={_output_value(value)}" for key, value in output.items()))
         return 0
     except TaskPilotError as exc:
         print(f"error.code={exc.code} message={_output_value(exc.message)}", file=sys.stderr)

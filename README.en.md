@@ -57,7 +57,7 @@ Start only once. The queue keeps polling the remote and continues automatically 
 | Conversation command | Purpose |
 | --- | --- |
 | `/taskpilot start` | Start or resume the queue; initializes when needed, resumes first if stopped, then keeps polling the remote |
-| `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts |
+| `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts; `status --bar` shows only the one-line bar |
 | `/taskpilot stop` | Publish a prompt local stop request and Git stop signal; deactivate after the wait process exits |
 | `/taskpilot stop --force` | Forcibly terminate a verified TaskPilot `wait` process tree |
 | `/taskpilot abort` | Publish a local/remote abort signal; leave the loop after `wait` returns `aborted` |
@@ -66,6 +66,8 @@ Start only once. The queue keeps polling the remote and continues automatically 
 Normal `stop` does not forcibly interrupt the current task: it can still finish or fail before the loop exits. An idle wait process usually checks the local request within a 0.25-second slice instead of waiting for the full 60-second poll; a blocking Git operation remains bounded by `git.timeout_seconds`. `stop --force` kills only a TaskPilot-registered `wait` process whose PID, creation time, and executable all match. It does not kill the agent, IDE, or arbitrary Python processes.
 
 `abort` does not kill a process or interrupt the current task either. Another machine can only receive the Git signal; it cannot be terminated directly from this computer. Use the host Stop button to cancel an agent model loop. Closing the IDE stops the loop without losing state; use `/taskpilot start` or `/taskpilot resume` to continue.
+
+`/taskpilot status` shows a compact one-line status bar. `Loop offline` means the session is still active but no IDE loop or heartbeat is running, so newly added tasks will not be claimed until you run `/taskpilot start` or `/taskpilot resume` again.
 
 ### 4. Add Tasks
 

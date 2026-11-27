@@ -57,7 +57,7 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 | 对话命令 | 作用 |
 | --- | --- |
 | `/taskpilot start` | 启动或继续队列；未初始化时自动初始化，停止状态下会先恢复；之后持续轮询远端 |
-| `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数 |
+| `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数；`status --bar` 只显示一行状态栏 |
 | `/taskpilot stop` | 发布本地快速停止请求和 Git 停止信号；等待进程退出后停用会话 |
 | `/taskpilot stop --force` | 强制终止已验证的 TaskPilot `wait` 进程树 |
 | `/taskpilot abort` | 发布本地/远端中止信号；等待返回 `aborted` 后退出 |
@@ -66,6 +66,8 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 普通 `stop` 不会强制中断当前任务：当前任务仍可完成或失败，然后循环退出。空闲等待进程通常在 0.25 秒检查切片内响应本地停止，不必等满 60 秒轮询周期；正在阻塞的 Git 操作仍受 `git.timeout_seconds` 限制。`stop --force` 只杀 TaskPilot 自己注册、且 PID/创建时间/可执行文件均匹配的 `wait` 进程，不杀 Agent、IDE 或其他 Python 进程。
 
 `abort` 也不是杀进程命令，且不会中断当前任务；另一台机器只能收到 Git 信号，不能由本机直接终止。Agent 模型循环仍需点击宿主 Stop 按钮取消。IDE 会话关闭会停止循环且保留状态；之后使用 `/taskpilot start` 或 `/taskpilot resume` 继续。
+
+`/taskpilot status` 会显示一行低干扰状态栏。`循环离线` 表示会话仍已激活，但当前没有 IDE 执行循环或心跳；新增任务不会被自动领取，此时重新执行 `/taskpilot start` 或 `/taskpilot resume` 即可。
 
 ### 4. 写入任务
 

@@ -24,16 +24,23 @@ argument-hint: "[status|start|stop|stop --force|abort|resume|retry TASK-0001]"
 
 - `start` 或无参数：主工作区配置缺失时，先执行 `cleanup --recover-stale`；只有旧会话无认领记录、私有工作区干净且与 upstream 同步、没有活动等待进程、Hook 未修改且主工作区与私有工作区都已删除配置时，精灵核心才会清理它。清理成功或不存在旧会话后执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入持续循环。保存 `activate` 的 `run_id`；空闲时执行带该 `--run-id` 的 `wait --until-task`，不因暂无任务结束本轮。
 - `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入持续循环，同样保存并使用本轮 `run_id`。
-- `status`：只执行 `status`，不激活、不领取。关注 `control_signal`、`run_id`、`runner_state`、`stop_mode` 和 `stop_ack`。
+- `status`：只执行 `status`，不激活、不领取。关注 `control_signal`、`run_id`、`runner_state`、`stop_mode` 和 `stop_ack`；用户只需要摘要时，再执行 `status --bar` 并只展示返回的一行。
 - `stop`：执行 `stop --run-id <run_id>`，再执行 `status`。本地等待进程通常在 0.25 秒检查切片内收到请求并返回 `stopped`，随后由循环停用。若 `current=-` 且 `runner_state` 为 `unregistered` 或 `stopped`，可执行 `deactivate --run-id <run_id>`；若仍在运行则报告已请求停止，不强行停用。当前任务不中断，待其完成或失败后退出。
-- `stop --force`：仅在用户明确要求强制停止时执行 `stop --force --run-id <run-id>`，再查看 `status`。它只终止已验证的 TaskPilot `wait` 进程及其子进程，不杀 Agent、Qoder/Cursor 或任意 Python 进程。
+- `stop --force`：仅在用户明确要求强制停止时执行 `stop --force --run-id <run-id>`，再查看 `status`。它只终止已验证的 TaskPilot `wait` 进程及其子进程，不杀 Agent、IDE 或任意 Python 进程。
 - `abort`：执行 `abort --run-id <run_id>` 发布 `Taskpilot: abort`；等待返回 `aborted` 后按停止流程退出。它不直接杀死进程，也不中断当前任务。
 - `retry TASK-0001`：按任务参数执行带本轮 `--run-id` 的 `retry`，然后重新进入循环。
+
+## 状态栏
+
+- 状态栏是低干扰的单行摘要，用于区分 `执行中`、`等待任务`、`循环离线`、`已暂停` 和 `未激活`。
+- 用户请求 `status`、每次进入等待或任务状态后，执行 `status --bar` 并原样展示这一行。
+- 同一状态没有变化时不重复刷屏；状态变化时只更新这一行，不追加说明或表格。
+- `循环离线` 表示会话仍已激活，但当前没有 IDE 执行循环或心跳。此时新增任务不会被自动领取，应提示用户执行 `/taskpilot start` 或 `/taskpilot resume`。
 
 ## 循环
 
 1. 执行 `claim --run-id <run_id>`，读取单行 `key=value` 输出。
-2. `claimed`：精灵核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。若输出含 `workspace`，立即切换到该目录；它是 `worktree` 隔离模式的任务文件修改、验证和提交位置，不得改回用户主工作区实施。
+2. `claimed`：精灵核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。若输出含 `workspace`，立即切换到该目录；它是 `worktree` 隔离模式的任务文件修改、验证和提交位置，不得改回用户主工作区实施。需要展示摘要时执行 `status --bar`。
 3. 在 `workspace` 中精确暂存本任务文件，业务提交必须包含 `Taskpilot-Task: <任务ID>`；受管 Hook 负责推送和拉取。完成后返回主工作区，或继续用 `--repo <主仓库>` 调用精灵核心。
 4. 执行 `complete <任务ID> --note <验证说明> --run-id <run_id>`，随后继续 `claim`。
 5. `idle`：执行 `wait --until-task --run-id <run_id>`，在同一轮启动流程中持续轮询远端。该命令只在出现可执行任务（`ready`）或收到停止/中止信号（`stopped` / `aborted`）时返回；`ready` 后重新 `claim`。不得在空闲时结束本轮或要求用户再次执行 `start`。路由时间窗口由精灵核心依据 `next_retry_after` 处理。

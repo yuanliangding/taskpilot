@@ -247,6 +247,7 @@ class TestCursor:
         )
         (directory / "runner.lock").write_text("agent@test:1", encoding="utf-8")
         (directory / "session.json").write_text('{"active": false}\n', encoding="utf-8")
+        (directory / "runtime.json").write_text('{"phase": "waiting"}\n', encoding="utf-8")
         assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
 
         result = run(plugin, "uninstall.py", home, repo, "--host", "cursor", "--scope", "local")
@@ -543,11 +544,13 @@ class TestPackaging:
     def test_skill_and_launcher_contract(self) -> None:
         command = (SOURCE / "commands/taskpilot.md").read_text(encoding="utf-8")
         assert "TASKPILOT_HOST=qoder" in command
+        assert "status --bar" in command
         assert "resume" in command and "stop" in command
         assert "init --commit" in command
         skill = (SOURCE / "skills/taskpilot/SKILL.md").read_text(encoding="utf-8")
         assert skill.startswith("---\n") and "name: taskpilot" in skill
         assert "resume" in skill and "stop" in skill
+        assert "status --bar" in skill
         assert "init --commit" in skill
         assert len(skill.splitlines()) < 500
         launcher = SOURCE / "bin/taskpilot"
