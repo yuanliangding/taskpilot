@@ -36,13 +36,13 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 4. 执行 `complete <任务ID> --note <验证说明>`，随后继续 `claim`。
 5. `idle`：后台执行 `wait --minutes 10` 并轮询；期间不持续调用模型。若输出含 `next_retry_after`，按该秒数等待；返回 `idle` 后重新 `claim`。
 6. `stopped`：执行 `deactivate` 并退出。停止只阻止开始新任务，不中断当前任务。
-7. 遇到退出码 4 或 `task.contended`：重新同步并检查状态，不重复实施；唯一登记属于其他工具时等待，不抢占。
-8. 实施失败时执行 `fail <任务ID> --reason <原因>` 并停止；保留现场，人工处理后用 `/taskpilot retry <任务ID>`。
+7. 遇到退出码 4 或 `task.contended`：重新同步并检查状态，不重复实施；若当前任务仍可完成则继续 `complete`，否则执行 `release <任务ID>` 释放为待执行。唯一登记属于其他工具时等待，不抢占。
+8. 遇到 `task.changed`、`routing.changed`、`session.invalid` 或实施失败时，不得直接停止或停用会话。先同步并核对准绳：任务描述未变且现有提交仍有效时，重试 `complete`；无法安全完成时执行 `release <任务ID>`，保留未提交现场并继续 `claim`。`release` 持续 contended 时等待后重试，只有持久 Git 阻塞才报告具体错误。
 
 ## 安全约束
 
 - 不启动第二个 Agent、daemon 或独立 Qoder/Cursor 进程。
-- 不绕过核心直接编辑状态文件；任务散列码不匹配时停止并报告 `task.changed`，路由变化时停止并报告 `routing.changed`。
+- 不绕过核心直接编辑状态文件；任务散列码或路由不匹配时，按上述恢复流程完成或释放任务，不得让任务永久锁死。
 - 不绕过 `taskpilot/agents.toml` 的硬约束抢任务；模型和能力由项目配置声明，不猜测当前宿主能力。
 - 不使用 `git add -A`，不 stash、restore、clean、强推或自动解决冲突。
 - 不伪造门禁结果；验证以目标项目规则和真实命令输出为准。

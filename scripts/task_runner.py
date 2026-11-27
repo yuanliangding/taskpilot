@@ -1182,6 +1182,40 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     return {"result": "failed", "task": args.task}
 
 
+def release(args: argparse.Namespace) -> dict[str, Any]:
+    root = repository(Path(args.repo).resolve() if args.repo else None)
+    config = Config.load(root)
+    git = Git(root)
+    directory = state_dir(root, git)
+    session = require_session(directory)
+    git.require_ready(allow_dirty=True)
+    _require_trackable(config, git)
+
+    def unlock(rows: list[Status]) -> list[Status]:
+        owned = [
+            row for row in rows
+            if row.task_id == args.task
+            and row.executor == session["executor"]
+            and row.state in {"已就绪", "进行中"}
+        ]
+        if not owned:
+            raise TaskPilotError("task.not_owned", "只能释放本人当前登记或执行的任务")
+        running = next((row for row in owned if row.state == "进行中"), None)
+        ready = {row for row in owned if row.state == "已就绪"}
+        return [
+            Status(args.task, "-", "-", "待执行") if item == running else item
+            for item in rows
+            if item not in ready
+        ]
+
+    commit = _cas_status(config, git, f"chore(tasks): 释放 {args.task}", unlock, allow_dirty=True)
+    if commit is None:
+        raise TaskPilotError("task.contended", "释放状态同步失败，请重试", 4)
+    session.get("claims", {}).pop(args.task, None)
+    save_session(directory, session)
+    return {"result": "released", "task": args.task}
+
+
 def retry(args: argparse.Namespace) -> dict[str, Any]:
     root = repository(Path(args.repo).resolve() if args.repo else None)
     config = Config.load(root)
@@ -1274,7 +1308,7 @@ def parser() -> argparse.ArgumentParser:
     sub = result.add_subparsers(dest="command", required=True)
     for name in (
         "init", "status", "activate", "deactivate", "stop", "resume", "claim",
-        "complete", "fail", "retry", "wait",
+        "complete", "fail", "release", "retry", "wait",
     ):
         command = sub.add_parser(name)
         command.add_argument("--repo", help="Git 仓库根；默认当前目录")
@@ -1282,7 +1316,7 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument("--tasks", default=DEFAULT_TASKS)
             command.add_argument("--status", default=DEFAULT_STATUS)
             command.add_argument("--commit", action="store_true", help="创建后自动提交并推送初始文件")
-        if name in ("complete", "fail", "retry"):
+        if name in ("complete", "fail", "release", "retry"):
             command.add_argument("task", metavar="TASK")
         if name == "complete":
             command.add_argument("--note")
@@ -1301,7 +1335,7 @@ def main(argv: list[str] | None = None) -> int:
         "init": init_project, "status": status_project, "activate": activate,
         "deactivate": deactivate, "stop": stop_project, "resume": resume_project,
         "claim": claim, "complete": complete,
-        "fail": fail, "retry": retry, "wait": wait_for_tasks,
+        "fail": fail, "release": release, "retry": retry, "wait": wait_for_tasks,
     }
     try:
         if args.command == "hook":

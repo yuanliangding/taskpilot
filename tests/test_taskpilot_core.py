@@ -451,6 +451,38 @@ class TestLifecycle:
         assert status_rows(repo)[1].state == "待执行"
         assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
 
+    def test_release_after_remote_task_change_allows_other_agent(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        first = clone(remote, "first", tmp_path)
+        activate(first)
+        assert core.claim(args(first, "claim"))["task"] == "TASK-0001"
+        writer = clone(remote, "writer", tmp_path)
+        (writer / "docs/tasks/tasks.md").write_text(
+            "# tasks\nTASK-0001 | 远程改写\nTASK-0002 | 第二个任务\n", encoding="utf-8"
+        )
+        commit(writer, "test: change task after claim")
+        git(writer, "push")
+
+        assert core.release(args(first, "release", task="TASK-0001"))["result"] == "released"
+        assert status_rows(first)[0].state == "待执行"
+
+        second = clone(remote, "second", tmp_path)
+        activate(second)
+        assert core.claim(args(second, "claim"))["task"] == "TASK-0001"
+
+    def test_release_preserves_dirty_worktree(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        core.claim(args(repo, "claim"))
+        partial = repo / "partial.txt"
+        partial.write_text("keep me\n", encoding="utf-8")
+
+        assert core.release(args(repo, "release", task="TASK-0001"))["result"] == "released"
+
+        assert partial.read_text(encoding="utf-8") == "keep me\n"
+        assert status_rows(repo)[0].state == "待执行"
+
     def test_complete_requires_owned_task_and_trailer(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
         activate(repo)

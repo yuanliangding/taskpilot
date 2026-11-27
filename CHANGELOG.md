@@ -10,10 +10,12 @@
 - 核心新增 `stop` / `resume` 命令，slash 工作流补齐启动、停止、恢复和状态查看闭环。
 - `init` 新增 `--commit`，`/taskpilot start` 可在未初始化时自动创建、提交并推送初始文件。
 - README 增加工作原理与两阶段领取握手插图，重组为以安装和日常使用为主线的说明。
+- 核心新增 `release`，异常或任务描述变化时可释放本人认领，避免任务锁死。
 
 ### Changed
 
 - Cursor 卸载允许清理任一版本的有效受管回执；Qoder 未安装时返回 `not-installed`。
+- `tasks.md` 与 `status.md` 默认使用 Markdown 表格，同时兼容旧行格式。
 
 ## [0.3.0] - 2026-11-27
 
