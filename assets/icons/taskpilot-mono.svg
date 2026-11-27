@@ -1,22 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">TaskPilot 单色符号</title>
-  <desc id="desc">仅使用深墨蓝色块与负形眼睛的单色任务精灵头像。</desc>
+  <desc id="desc">仅使用深墨蓝色块与负形闭眼的单色演奏精灵。</desc>
   <defs>
-    <mask id="avatar">
+    <mask id="pianist">
       <rect width="256" height="256" fill="#000000"/>
-      <path d="M42 190c34 38 118 48 174-2" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
-      <circle cx="52" cy="202" r="6" fill="#ffffff"/>
-      <circle cx="208" cy="202" r="6" fill="#ffffff"/>
-      <path d="M50 230c7-42 39-68 78-68h20c42 0 72 27 78 68Z" fill="#ffffff"/>
-      <path d="m96 168 32 22 33-22 13 17-25 31h-43L84 185Z" fill="#ffffff"/>
-      <path d="M116 134h33v37c-9 12-24 12-33 3Z" fill="#ffffff"/>
-      <path d="M86 84 48 58l15 47 20 3Z" fill="#ffffff"/>
-      <path d="M82 78c0-26 22-44 50-44h21c20 0 35 15 38 33l16 16-15 10c-2 24-19 43-44 43h-24c-25 0-42-22-42-48Z" fill="#ffffff"/>
-      <path d="M148 194c19-10 33-32 46-55" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
-      <circle cx="199" cy="132" r="12" fill="#ffffff"/>
-      <path d="m218 88 18 20-18 20-18-20Z" fill="#ffffff"/>
-      <circle cx="169" cy="80" r="5" fill="#000000"/>
+      <path d="M34 174C22 104 76 38 156 34" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+      <path d="M48 222c58 34 142 8 174-54" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="42" cy="128" r="6" fill="#ffffff"/>
+      <circle cx="176" cy="34" r="5" fill="#ffffff"/>
+      <circle cx="220" cy="166" r="6" fill="#ffffff"/>
+      <path d="M82 224c-34-18-44-54-27-86 8 22 25 31 43 23-7 27 9 43 34 43Z" fill="#ffffff"/>
+      <path d="M129 169c-28-19-40-45-34-77" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
+      <circle cx="96" cy="82" r="12" fill="#ffffff"/>
+      <path d="m88 62 3-9 5 8 9-2-6 7 5 7-9-1-5 8-1-9-9-2 8-4Z" fill="#ffffff"/>
+      <path d="M91 226c-2-37 19-65 53-70l24 3c27 8 43 31 44 67Z" fill="#ffffff"/>
+      <path d="M133 145h28v28c-7 11-20 12-28 2Z" fill="#ffffff"/>
+      <g transform="rotate(-13 151 91)">
+        <path d="M119 88c-19-2-34-15-39-34 20 5 35 15 46 29Z" fill="#ffffff"/>
+        <path d="M112 90c-2-27 15-47 42-49 24-2 43 12 47 34 2 10 3 17 8 21 3 3 1 8-4 9-1 18-12 33-29 39-17 6-35 2-47-9-14-12-18-29-17-45Z" fill="#ffffff"/>
+        <path d="M166 84q9 7 18 0" fill="none" stroke="#000000" stroke-width="4" stroke-linecap="round"/>
+        <ellipse cx="184" cy="106" rx="4" ry="5" fill="#000000"/>
+      </g>
+      <path d="M119 157q31 24 65-2l12 17q-44 33-88 1Z" fill="#ffffff"/>
+      <g transform="rotate(-10 176 202)">
+        <rect x="124" y="188" width="108" height="30" rx="10" fill="#ffffff"/>
+      </g>
+      <path d="M174 170c19 9 33 20 43 32" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
+      <circle cx="219" cy="205" r="11" fill="#ffffff"/>
     </mask>
   </defs>
-  <rect width="256" height="256" fill="#0f172a" mask="url(#avatar)"/>
+  <rect width="256" height="256" fill="#0f172a" mask="url(#pianist)"/>
 </svg>
