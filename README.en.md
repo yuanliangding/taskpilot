@@ -4,6 +4,8 @@
 
 TaskPilot connects a task queue to your current Qoder or Cursor conversation: you add tasks in order, and the agent claims, implements, verifies, and synchronizes them one by one. It **does not launch a background agent or require a resident process**. When you close the IDE, the loop stops and resumes from its persisted state the next time you invoke it.
 
+Public repositories: [Gitee](https://gitee.com/yuanliangding/taskpilot) · [GitHub](https://github.com/yuanliangding/taskpilot).
+
 <img src="assets/logo.svg" alt="TaskPilot Agent Task Sprite: a task card with a routing wing and handoff trail" width="96" />
 
 ## When to Use It
@@ -30,7 +32,7 @@ You need Bash, `curl`, Git, Python 3.11+, and an installed Qoder or Cursor. Open
 # Gitee (recommended in China)
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
 
-# GitHub mirror
+# GitHub public repository
 curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
 ```
 

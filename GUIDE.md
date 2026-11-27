@@ -49,7 +49,7 @@ Git 分支、upstream、作者身份和干净工作区是**启动任务**前的�
 # Gitee（国内推荐）
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
 
-# GitHub 镜像
+# GitHub 公共仓库
 curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
 ```
 

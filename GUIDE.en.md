@@ -49,7 +49,7 @@ Open a terminal at the root of the target Git project and choose the command tha
 # Gitee (recommended in China)
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash
 
-# GitHub mirror
+# GitHub public repository
 curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/install.sh | bash
 ```
 
