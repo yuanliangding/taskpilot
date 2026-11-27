@@ -51,6 +51,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "with Path(os.environ['FAKE_QODER_LOG']).open('a') as f: f.write(json.dumps(args)+'\\n')\n"
         "state = Path(os.environ['FAKE_QODER_STATE'])\n"
         "version_file = Path(os.environ['FAKE_QODER_STATE'] + '.version')\n"
+        "project_file = Path(os.environ['FAKE_QODER_STATE'] + '.project')\n"
         "def scopes():\n"
         "    return json.loads(state.read_text()) if state.exists() else []\n"
         "if args[:2] == ['plugin', 'validate'] and os.environ.get('FAKE_QODER_FAIL'):\n"
@@ -61,14 +62,20 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
         "    version_file.write_text('0.1.0')\n"
+        "    project_file.write_text(os.getcwd())\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
         "    state.write_text(json.dumps([item for item in scopes() if item != scope]))\n"
         "    version_file.unlink(missing_ok=True)\n"
+        "    project_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
         "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.1.0')\n"
         "    source = os.environ.get('FAKE_QODER_SOURCE', 'taskpilot@local')\n"
-        "    print(json.dumps([{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': source} for scope in scopes()]))\n",
+        "    entries = [{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': source} for scope in scopes()]\n"
+        "    project = project_file.read_text() if project_file.exists() else os.environ.get('FAKE_QODER_PROJECT_PATH')\n"
+        "    if project:\n"
+        "        for entry in entries: entry['projectPath'] = project\n"
+        "    print(json.dumps(entries))\n",
         encoding="utf-8",
     )
     cli.chmod(0o755)
@@ -285,6 +292,15 @@ class TestQoder:
         assert result.returncode == 2 and "本地插件" in result.stderr
         calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
         assert not any(call[:2] == ["plugin", "uninstall"] for call in calls)
+
+    def test_other_project_does_not_false_positive(self, install_env, monkeypatch) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        monkeypatch.setenv("FAKE_QODER_PROJECT_PATH", str(tmp_path / "other-project"))
+        (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert result.returncode == 0, result.stderr
+        assert json.loads((tmp_path / "qoder-state").read_text()) == ["local"]
 
     def test_other_scope_does_not_false_positive(self, install_env) -> None:
         plugin, home, repo, tmp_path = install_env

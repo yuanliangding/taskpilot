@@ -110,18 +110,20 @@ def qoder_entries(output: str) -> list[dict[str, Any]]:
     return entries
 
 
-def qoder_find(output: str, scope: str) -> dict[str, Any] | None:
-    return next(
-        (
-            item for item in qoder_entries(output)
-            if item.get("name") == PLUGIN_NAME and item.get("scope") == scope
-        ),
-        None,
-    )
+def qoder_find(output: str, scope: str, repo: Path | None = None) -> dict[str, Any] | None:
+    for item in qoder_entries(output):
+        if item.get("name") != PLUGIN_NAME or item.get("scope") != scope:
+            continue
+        project_path = item.get("projectPath")
+        if scope in {"project", "local"} and repo is not None and project_path:
+            if Path(str(project_path)).resolve() != repo.resolve():
+                continue
+        return item
+    return None
 
 
-def qoder_installed(output: str, scope: str) -> bool:
-    return qoder_find(output, scope) is not None
+def qoder_installed(output: str, scope: str, repo: Path | None = None) -> bool:
+    return qoder_find(output, scope, repo) is not None
 
 
 def qoder_source_is_local(entry: dict[str, Any]) -> bool:

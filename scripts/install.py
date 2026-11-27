@@ -44,7 +44,7 @@ def main() -> int:
             cli = qoder_cli()
             run([cli, "plugin", "validate", "--strict", str(PLUGIN_ROOT)], cwd=repo)
             listing = qoder_list(cli, repo)
-            existing = qoder_find(listing, args.scope)
+            existing = qoder_find(listing, args.scope, repo)
             if existing is not None:
                 installed_version = str(existing.get("version", ""))
                 if installed_version == version:
@@ -71,13 +71,13 @@ def main() -> int:
                     [cli, "plugin", "uninstall", "taskpilot", "--scope", args.scope, "--keep-data"],
                     cwd=repo,
                 )
-                if qoder_installed(qoder_list(cli, repo), args.scope):
+                if qoder_installed(qoder_list(cli, repo), args.scope, repo):
                     raise InstallError("Qoder 卸载后插件仍存在")
             if args.dry_run:
                 result = {"result": "dry-run", "host": "qoder", "scope": args.scope}
             else:
                 run([cli, "plugin", "install", str(PLUGIN_ROOT), "--scope", args.scope], cwd=repo)
-                installed = qoder_find(qoder_list(cli, repo), args.scope)
+                installed = qoder_find(qoder_list(cli, repo), args.scope, repo)
                 if installed is None:
                     raise InstallError("Qoder 安装后未在插件列表中发现 taskpilot")
                 installed_version = str(installed.get("version", ""))
