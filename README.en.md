@@ -1,6 +1,6 @@
 # TaskPilot (Agent Task Spirit)
 
-[中文](README.md) · [Guide](GUIDE.en.md) · [Migration](MIGRATION.en.md)
+[中文](README.md) · [Guide](GUIDE.en.md)
 
 TaskPilot connects a task queue to your current Qoder or Cursor conversation: you add tasks in order, and the agent claims, implements, verifies, and synchronizes them one by one. It **does not launch a background agent or require a resident process**. When you close the IDE, the loop stops and resumes from its persisted state the next time you invoke it.
 
@@ -84,4 +84,3 @@ For a complex task, write the full description in a standalone file and keep onl
 ## Learn More
 
 - [Guide](GUIDE.en.md): architecture, full commands, task formats, routing, failure recovery, and FAQ.
-- [Migration guide](MIGRATION.en.md): legacy compatibility, routing migration, and dual-host release boundaries.

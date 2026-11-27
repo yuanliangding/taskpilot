@@ -18,6 +18,13 @@
 
 - Cursor 卸载允许清理任一版本的有效受管回执；Qoder 未安装时返回 `not-installed`。
 - `tasks.md` 与 `status.md` 默认使用 Markdown 表格，同时兼容旧行格式。
+- 双宿主插件显示名统一为“Agent任务精灵”。
+- Cursor 源码安装排除根目录自用任务配置与队列数据。
+
+### Removed
+
+- 移除独立项目不再需要的 MIGRATION 抽取与迁移文档。
+- 移除 TaskPilot 自身开发队列的配置与运行数据。
 
 ## [0.3.0] - 2026-11-27
 

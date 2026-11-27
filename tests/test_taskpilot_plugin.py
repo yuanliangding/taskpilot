@@ -116,6 +116,21 @@ class TestCursor:
         assert removed.returncode == 0, removed.stderr
         assert not target.exists() and not wrapper.exists()
 
+    def test_install_excludes_repository_task_data(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        (plugin / ".taskpilot.toml").write_text("local queue", encoding="utf-8")
+        queue = plugin / "taskpilot"
+        queue.mkdir()
+        (queue / "tasks.md").write_text("local tasks", encoding="utf-8")
+
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local")
+
+        assert result.returncode == 0, result.stderr
+        target = home / ".cursor/plugins/local/taskpilot"
+        assert not (target / ".taskpilot.toml").exists()
+        assert not (target / "taskpilot").exists()
+        assert (target / "skills/taskpilot/SKILL.md").is_file()
+
     def test_existing_unmanaged_target_is_not_overwritten(self, install_env) -> None:
         plugin, home, repo, _ = install_env
         target = home / ".cursor/plugins/local/taskpilot"
@@ -360,6 +375,7 @@ class TestPackaging:
         for relative in (".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"):
             manifest = json.loads((SOURCE / relative).read_text(encoding="utf-8"))
             assert manifest["version"] == "0.3.0"
+            assert manifest["displayName"] == "TaskPilot Agent任务精灵"
             assert manifest["license"] == "MIT"
             assert manifest["homepage"].startswith("https://")
             assert manifest["repository"].startswith("https://")
@@ -376,7 +392,7 @@ class TestPackaging:
 
     def test_chinese_copy_uses_spirit_core_name(self) -> None:
         for relative in (
-            "README.md", "GUIDE.md", "MIGRATION.md", "CHANGELOG.md", "commands/taskpilot.md",
+            "README.md", "GUIDE.md", "CHANGELOG.md", "commands/taskpilot.md",
             "skills/taskpilot/SKILL.md", "templates/status.md", "scripts/_plugin_common.py",
         ):
             text = (SOURCE / relative).read_text(encoding="utf-8")

@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+from os import PathLike
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ PLUGIN_VERSION = "0.3.0"
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".DS_Store"}
 INSTALL_IGNORE_NAMES = RUNTIME_NAMES | {".git", ".github", "tests", "dist", "build"}
+INSTALL_ROOT_IGNORE_NAMES = {".taskpilot.toml", "taskpilot"}
 
 
 def receipt_path() -> Path:
@@ -33,13 +35,27 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _install_ignored(relative: Path) -> bool:
+    root_ignored = bool(relative.parts and relative.parts[0] in INSTALL_ROOT_IGNORE_NAMES)
+    return root_ignored or any(
+        part in INSTALL_IGNORE_NAMES or part.endswith(".pyc") for part in relative.parts
+    )
+
+
+def _cursor_ignore(root: Path, directory: str | PathLike[str], names: list[str]) -> set[str]:
+    ignored = {name for name in names if name in INSTALL_IGNORE_NAMES or name.endswith(".pyc")}
+    if Path(directory).resolve() == root.resolve():
+        ignored.update(INSTALL_ROOT_IGNORE_NAMES.intersection(names))
+    return ignored
+
+
 def tree_hashes(root: Path) -> dict[str, str]:
     if root.is_symlink():
         raise InstallError(f"拒绝读取符号链接目录：{root}")
     result: dict[str, str] = {}
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
-        if any(part in INSTALL_IGNORE_NAMES or part.endswith(".pyc") for part in relative.parts):
+        if _install_ignored(relative):
             continue
         if path.is_symlink():
             raise InstallError(f"插件包含符号链接，拒绝安装：{relative}")
@@ -56,7 +72,7 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         "scripts/_plugin_common.py", "skills/taskpilot/SKILL.md", "commands/taskpilot.md", "bin/taskpilot",
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
         "templates/task_detail.md", "templates/agents.toml", "templates/routing.toml",
-        "README.md", "README.en.md", "GUIDE.md", "GUIDE.en.md", "MIGRATION.md", "MIGRATION.en.md",
+        "README.md", "README.en.md", "GUIDE.md", "GUIDE.en.md",
         ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
     for relative in required:
@@ -243,7 +259,7 @@ def install_cursor(root: Path, dry_run: bool, upgrade: bool = False) -> dict[str
         return {"result": "dry-run", "host": "cursor", "target": str(target)}
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
-        root, target, ignore=shutil.ignore_patterns(*sorted(INSTALL_IGNORE_NAMES), "*.pyc")
+        root, target, ignore=lambda directory, names: _cursor_ignore(root, directory, names)
     )
     try:
         if tree_hashes(target) != hashes:

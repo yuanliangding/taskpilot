@@ -1,6 +1,6 @@
 # TaskPilot（Agent任务精灵）
 
-[English](README.en.md) · [使用详解](GUIDE.md) · [迁移说明](MIGRATION.md)
+[English](README.en.md) · [使用详解](GUIDE.md)
 
 TaskPilot 把任务清单接入当前 Qoder / Cursor 对话：你按顺序写任务，Agent 逐个领取、实施、验证并同步状态。它**不启动后台 Agent，也不需要常驻进程**；关闭 IDE 后循环停止，下次调用从已保存的状态继续。
 
@@ -84,4 +84,3 @@ curl -fsSL https://raw.githubusercontent.com/yuanliangding/taskpilot/main/instal
 ## 了解更多
 
 - [使用详解](GUIDE.md)：工作原理、完整命令、任务格式、路由、失败恢复与常见问题。
-- [迁移说明](MIGRATION.md)：旧项目兼容、路由配置迁移和双宿主发布边界。

@@ -1,6 +1,6 @@
 # TaskPilot Guide
 
-[Back to README](README.en.md) · [中文指南](GUIDE.md) · [Migration](MIGRATION.en.md)
+[Back to README](README.en.md) · [中文指南](GUIDE.md)
 
 This guide covers architecture, full commands, task formats, routing, and recovery. For a quick introduction, start with the [README](README.en.md).
 

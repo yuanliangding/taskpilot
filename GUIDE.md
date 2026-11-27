@@ -1,6 +1,6 @@
 # TaskPilot 使用详解
 
-[返回 README](README.md) · [English guide](GUIDE.en.md) · [迁移说明](MIGRATION.md)
+[返回 README](README.md) · [English guide](GUIDE.en.md)
 
 本文介绍 TaskPilot 的工作原理、完整命令、任务格式、路由和异常恢复。只想快速上手时，先阅读 [README](README.md) 即可。
 
