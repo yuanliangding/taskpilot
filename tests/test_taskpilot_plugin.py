@@ -312,10 +312,21 @@ class TestPackaging:
             assert (SOURCE / manifest["skills"]).is_dir()
             assert (SOURCE / manifest["commands"]).is_dir()
 
+    def test_manifests_declare_release_metadata(self) -> None:
+        for relative in (".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"):
+            manifest = json.loads((SOURCE / relative).read_text(encoding="utf-8"))
+            assert manifest["version"] == "0.1.0"
+            assert manifest["license"] == "MIT"
+            assert manifest["homepage"].startswith("https://")
+            assert manifest["repository"].startswith("https://")
+        cursor = json.loads((SOURCE / ".cursor-plugin/plugin.json").read_text(encoding="utf-8"))
+        assert (SOURCE / cursor["logo"]).is_file()
+
     @pytest.mark.skipif(os.name == "nt", reason="Windows 不依赖 POSIX 可执行位")
     def test_launchers_are_executable(self) -> None:
         for relative in (
-            "bin/taskpilot", "scripts/task_runner.py", "scripts/install.py", "scripts/uninstall.py"
+            "bin/taskpilot", "install.sh", "scripts/task_runner.py", "scripts/install.py",
+            "scripts/uninstall.py", "scripts/package.py",
         ):
             assert (SOURCE / relative).stat().st_mode & stat.S_IXUSR, relative
 
