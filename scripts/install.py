@@ -18,36 +18,72 @@ from _plugin_common import (  # noqa: E402
     environment_repo,
     install_cursor,
     qoder_cli,
+    qoder_find,
     qoder_installed,
     qoder_list,
+    qoder_source_is_local,
     require_python,
     run,
     validate_plugin,
+    version_tuple,
 )
 
 
 def main() -> int:
-    args = common_parser("安装 TaskPilot 插件").parse_args()
+    args = common_parser("安装 TaskPilot 插件", upgrade=True).parse_args()
     try:
         require_python()
-        validate_plugin()
+        metadata = validate_plugin()
+        version = str(metadata["version"])
         repo = environment_repo(args.repo)
         if args.host == "cursor":
             if args.scope != "local":
                 raise InstallError("Cursor 脚本安装只支持 local 作用域")
-            result = install_cursor(PLUGIN_ROOT, args.dry_run)
+            result = install_cursor(PLUGIN_ROOT, args.dry_run, upgrade=args.upgrade)
         else:
             cli = qoder_cli()
             run([cli, "plugin", "validate", "--strict", str(PLUGIN_ROOT)], cwd=repo)
-            if qoder_installed(qoder_list(cli, repo), args.scope):
-                raise InstallError(f"Qoder 的 {args.scope} 作用域已安装 taskpilot；拒绝覆盖")
+            listing = qoder_list(cli, repo)
+            existing = qoder_find(listing, args.scope)
+            if existing is not None:
+                installed_version = str(existing.get("version", ""))
+                if installed_version == version:
+                    result = {
+                        "result": "already-installed", "host": "qoder",
+                        "scope": args.scope, "version": version,
+                    }
+                    emit(result)
+                    return 0
+                if not args.upgrade:
+                    raise InstallError("Qoder 已安装不同版本；如需升级请添加 --upgrade")
+                if not qoder_source_is_local(existing):
+                    raise InstallError("仅升级由本脚本安装的 Qoder 本地插件")
+                if installed_version and version_tuple(installed_version) > version_tuple(version):
+                    raise InstallError("拒绝将 Qoder 插件降级到较旧版本")
+                if args.dry_run:
+                    result = {
+                        "result": "dry-run", "host": "qoder",
+                        "scope": args.scope, "upgrade": True,
+                    }
+                    emit(result)
+                    return 0
+                run(
+                    [cli, "plugin", "uninstall", "taskpilot", "--scope", args.scope, "--keep-data"],
+                    cwd=repo,
+                )
+                if qoder_installed(qoder_list(cli, repo), args.scope):
+                    raise InstallError("Qoder 卸载后插件仍存在")
             if args.dry_run:
                 result = {"result": "dry-run", "host": "qoder", "scope": args.scope}
             else:
                 run([cli, "plugin", "install", str(PLUGIN_ROOT), "--scope", args.scope], cwd=repo)
-                if not qoder_installed(qoder_list(cli, repo), args.scope):
+                installed = qoder_find(qoder_list(cli, repo), args.scope)
+                if installed is None:
                     raise InstallError("Qoder 安装后未在插件列表中发现 taskpilot")
-                result = {"result": "installed", "host": "qoder", "scope": args.scope}
+                installed_version = str(installed.get("version", ""))
+                if installed_version and installed_version != version:
+                    raise InstallError("Qoder 安装后版本与发布包不一致")
+                result = {"result": "installed", "host": "qoder", "scope": args.scope, "version": version}
         emit(result)
         return 0
     except (InstallError, OSError, ValueError) as exc:

@@ -18,6 +18,7 @@ PLUGIN_NAME = "taskpilot"
 PLUGIN_VERSION = "0.1.0"
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".DS_Store"}
+INSTALL_IGNORE_NAMES = RUNTIME_NAMES | {".git", ".github", "tests", "dist", "build"}
 
 
 def receipt_path() -> Path:
@@ -38,7 +39,7 @@ def tree_hashes(root: Path) -> dict[str, str]:
     result: dict[str, str] = {}
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
-        if any(part in RUNTIME_NAMES or part.endswith(".pyc") for part in relative.parts):
+        if any(part in INSTALL_IGNORE_NAMES or part.endswith(".pyc") for part in relative.parts):
             continue
         if path.is_symlink():
             raise InstallError(f"插件包含符号链接，拒绝安装：{relative}")
@@ -87,29 +88,52 @@ def run(command: list[str], cwd: Path | None = None) -> str:
 
 
 def qoder_cli() -> str:
-    for name in ("qoder-cn", "qoder"):
+    for name in ("qoder-cn", "qoder", "qodercli"):
         found = shutil.which(name)
         if found:
             return found
-    raise InstallError("未找到 qoder-cn 或 qoder CLI")
+    raise InstallError("未找到 qoder-cn、qoder 或 qodercli CLI")
 
 
 def qoder_list(cli: str, repo: Path) -> str:
     return run([cli, "plugin", "list", "--json"], cwd=repo)
 
 
-def qoder_installed(output: str, scope: str) -> bool:
+def qoder_entries(output: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(output)
     except json.JSONDecodeError as exc:
         raise InstallError("Qoder 插件列表不是有效 JSON") from exc
     entries = data if isinstance(data, list) else data.get("plugins", []) if isinstance(data, dict) else []
-    if not isinstance(entries, list):
+    if not isinstance(entries, list) or any(not isinstance(item, dict) for item in entries):
         raise InstallError("Qoder 插件列表格式无效")
-    return any(
-        isinstance(item, dict) and item.get("name") == PLUGIN_NAME and item.get("scope") == scope
-        for item in entries
+    return entries
+
+
+def qoder_find(output: str, scope: str) -> dict[str, Any] | None:
+    return next(
+        (
+            item for item in qoder_entries(output)
+            if item.get("name") == PLUGIN_NAME and item.get("scope") == scope
+        ),
+        None,
     )
+
+
+def qoder_installed(output: str, scope: str) -> bool:
+    return qoder_find(output, scope) is not None
+
+
+def qoder_source_is_local(entry: dict[str, Any]) -> bool:
+    source = entry.get("source") or entry.get("id") or ""
+    return isinstance(source, str) and source.endswith("@local")
+
+
+def version_tuple(value: str) -> tuple[int, int, int]:
+    parts = value.split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise InstallError(f"版本号不是语义化版本：{value}")
+    return int(parts[0]), int(parts[1]), int(parts[2])
 
 
 def require_python() -> None:
@@ -158,18 +182,65 @@ def load_cursor_receipt(path: Path) -> dict[str, Any]:
     return receipt
 
 
-def install_cursor(root: Path, dry_run: bool) -> dict[str, Any]:
+def _validate_cursor_receipt(
+    receipt: dict[str, Any], target: Path, wrapper: Path, expected_version: str | None
+) -> None:
+    if receipt.get("host") != "cursor":
+        raise InstallError("Cursor 安装回执宿主不匹配，拒绝删除")
+    if expected_version is not None and receipt.get("version") != expected_version:
+        raise InstallError("Cursor 安装回执版本不匹配，拒绝删除")
+    if receipt.get("name") != PLUGIN_NAME or Path(receipt.get("target", "")) != target:
+        raise InstallError("Cursor 安装回执与目标不匹配，拒绝删除")
+    if Path(receipt.get("wrapper", "")) != wrapper:
+        raise InstallError("Cursor 命令包装路径与回执不匹配，拒绝删除")
+
+
+def _cursor_files_match(receipt: dict[str, Any], target: Path, wrapper: Path) -> bool:
+    return (
+        tree_hashes(target) == receipt["files"]
+        and digest(wrapper) == receipt["wrapper_hash"]
+        and digest(target / "scripts/task_runner.py") == receipt["source_hash"]
+        and receipt["files"].get("scripts/task_runner.py") == receipt["source_hash"]
+    )
+
+
+def _remove_cursor_installation(target: Path, wrapper: Path, receipt_file: Path) -> None:
+    shutil.rmtree(target)
+    wrapper.unlink()
+    receipt_file.unlink()
+
+
+def install_cursor(root: Path, dry_run: bool, upgrade: bool = False) -> dict[str, Any]:
     target, wrapper = cursor_paths()
     receipt_file = receipt_path()
-    if receipt_file.exists() or receipt_file.is_symlink():
-        raise InstallError("Cursor 安装回执已存在；拒绝覆盖已有安装")
-    if target.exists() or target.is_symlink() or wrapper.exists() or wrapper.is_symlink():
-        raise InstallError("Cursor 目标已存在；拒绝覆盖未托管安装")
     hashes = tree_hashes(root)
+    if receipt_file.exists() or receipt_file.is_symlink():
+        receipt = load_cursor_receipt(receipt_file)
+        _validate_cursor_receipt(receipt, target, wrapper, expected_version=None)
+        if target.is_symlink() or not target.is_dir() or wrapper.is_symlink() or not wrapper.is_file():
+            raise InstallError("Cursor 安装文件已被修改，拒绝升级；请人工检查")
+        if not _cursor_files_match(receipt, target, wrapper):
+            raise InstallError("Cursor 安装文件已被修改，拒绝升级；请人工检查")
+        installed_version = receipt["version"]
+        if version_tuple(installed_version) > version_tuple(PLUGIN_VERSION):
+            raise InstallError("拒绝将 Cursor 插件降级到较旧版本")
+        if installed_version == PLUGIN_VERSION:
+            if dry_run:
+                return {"result": "dry-run", "host": "cursor", "target": str(target), "installed": True}
+            return {"result": "already-installed", "host": "cursor", "target": str(target)}
+        if not upgrade:
+            raise InstallError("Cursor 已安装不同版本；如需升级请添加 --upgrade")
+        if dry_run:
+            return {"result": "dry-run", "host": "cursor", "target": str(target), "upgrade": True}
+        _remove_cursor_installation(target, wrapper, receipt_file)
+    elif target.exists() or target.is_symlink() or wrapper.exists() or wrapper.is_symlink():
+        raise InstallError("Cursor 目标已存在；拒绝覆盖未托管安装")
     if dry_run:
         return {"result": "dry-run", "host": "cursor", "target": str(target)}
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(root, target, ignore=shutil.ignore_patterns(*RUNTIME_NAMES, "*.pyc"))
+    shutil.copytree(
+        root, target, ignore=shutil.ignore_patterns(*sorted(INSTALL_IGNORE_NAMES), "*.pyc")
+    )
     try:
         if tree_hashes(target) != hashes:
             raise InstallError("Cursor 插件复制结果与来源不一致")
@@ -199,32 +270,20 @@ def uninstall_cursor(dry_run: bool) -> dict[str, Any]:
     target, wrapper = cursor_paths()
     receipt_file = receipt_path()
     receipt = load_cursor_receipt(receipt_file)
-    if receipt.get("host") != "cursor" or receipt.get("version") != PLUGIN_VERSION:
-        raise InstallError("安装回执宿主或版本不匹配，拒绝删除")
-    if receipt.get("name") != PLUGIN_NAME or Path(receipt.get("target", "")) != target:
-        raise InstallError("安装回执与目标不匹配，拒绝删除")
-    if Path(receipt.get("wrapper", "")) != wrapper:
-        raise InstallError("命令包装路径与回执不匹配，拒绝删除")
+    _validate_cursor_receipt(receipt, target, wrapper, expected_version=PLUGIN_VERSION)
     if target.is_symlink() or not target.is_dir():
         raise InstallError("Cursor 插件目录已被修改，拒绝删除；请人工检查")
     if wrapper.is_symlink() or not wrapper.is_file():
-        raise InstallError("命令包装已被修改，拒绝删除；请人工检查")
-    if (
-        tree_hashes(target) != receipt["files"]
-        or digest(wrapper) != receipt["wrapper_hash"]
-        or digest(target / "scripts/task_runner.py") != receipt["source_hash"]
-        or receipt["files"].get("scripts/task_runner.py") != receipt["source_hash"]
-    ):
-        raise InstallError("安装文件已被修改，拒绝删除；请人工检查")
+        raise InstallError("Cursor 命令包装已被修改，拒绝删除；请人工检查")
+    if not _cursor_files_match(receipt, target, wrapper):
+        raise InstallError("Cursor 安装文件已被修改，拒绝删除；请人工检查")
     if dry_run:
         return {"result": "dry-run", "host": "cursor", "target": str(target)}
-    shutil.rmtree(target)
-    wrapper.unlink()
-    receipt_file.unlink()
+    _remove_cursor_installation(target, wrapper, receipt_file)
     return {"result": "uninstalled", "host": "cursor"}
 
 
-def common_parser(description: str) -> Any:
+def common_parser(description: str, *, upgrade: bool = False) -> Any:
     import argparse
 
     parser = argparse.ArgumentParser(description=description)
@@ -232,6 +291,8 @@ def common_parser(description: str) -> Any:
     parser.add_argument("--scope", choices=("project", "user", "local"), default="project")
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--dry-run", action="store_true")
+    if upgrade:
+        parser.add_argument("--upgrade", action="store_true")
     return parser
 
 

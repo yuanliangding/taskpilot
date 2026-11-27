@@ -1,0 +1,192 @@
+"""Contracts for the curl-oriented TaskPilot shell installer."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALLER = ROOT / "install.sh"
+
+
+def copy_source(tmp_path: Path) -> Path:
+    source = tmp_path / "source"
+    shutil.copytree(
+        ROOT,
+        source,
+        ignore=shutil.ignore_patterns(
+            ".git", ".github", ".pytest_cache", ".ruff_cache", "__pycache__", "*.pyc", "dist", "tests"
+        ),
+    )
+    subprocess.run(["git", "init", "-q", "-b", "main", str(source)], check=True)
+    subprocess.run(["git", "-C", str(source), "config", "user.name", "TaskPilot Test"], check=True)
+    subprocess.run(["git", "-C", str(source), "config", "user.email", "taskpilot@example.invalid"], check=True)
+    subprocess.run(["git", "-C", str(source), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(source), "commit", "-q", "-m", "test: source"], check=True)
+    return source
+
+
+def fake_qoder(directory: Path, state: Path, log: Path, version: str = "0.1.0") -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    cli = directory / "qoder-cn"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "with Path(os.environ['FAKE_QODER_LOG']).open('a') as f: f.write(json.dumps(args)+'\\n')\n"
+        "state = Path(os.environ['FAKE_QODER_STATE'])\n"
+        "version_file = Path(os.environ['FAKE_QODER_STATE'] + '.version')\n"
+        "def scopes():\n"
+        "    return json.loads(state.read_text()) if state.exists() else []\n"
+        "if args[:2] == ['plugin', 'install']:\n"
+        "    scope = args[args.index('--scope') + 1]\n"
+        "    current = scopes()\n"
+        "    if scope not in current: current.append(scope)\n"
+        "    state.write_text(json.dumps(current))\n"
+        "    version_file.write_text('0.1.0')\n"
+        "if args[:2] == ['plugin', 'uninstall']:\n"
+        "    scope = args[args.index('--scope') + 1]\n"
+        "    state.write_text(json.dumps([item for item in scopes() if item != scope]))\n"
+        "    version_file.unlink(missing_ok=True)\n"
+        "if args[:2] == ['plugin', 'list']:\n"
+        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.1.0')\n"
+        "    print(json.dumps([{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': 'taskpilot@local'} for scope in scopes()]))\n",
+        encoding="utf-8",
+    )
+    cli.chmod(0o755)
+    state.write_text(json.dumps([]), encoding="utf-8")
+    log.write_text("", encoding="utf-8")
+    if version != "0.1.0":
+        Path(str(state) + ".version").write_text(version, encoding="utf-8")
+
+
+def run_installer(
+    source: Path,
+    tmp_path: Path,
+    home: Path,
+    repo: Path,
+    *extra: str,
+    path: Path | None = None,
+    qoder_state: Path | None = None,
+    qoder_log: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "TMPDIR": str(tmp_path / "tmp"),
+        "TASKPILOT_REPO_URL": str(source),
+        "TASKPILOT_REF": "main",
+    }
+    if path is not None:
+        env["PATH"] = str(path) + os.pathsep + env.get("PATH", "")
+    if qoder_state is not None:
+        env["FAKE_QODER_STATE"] = str(qoder_state)
+    if qoder_log is not None:
+        env["FAKE_QODER_LOG"] = str(qoder_log)
+    return subprocess.run(
+        ["bash", str(INSTALLER), "--repo", str(repo), *extra],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+
+@pytest.fixture
+def installer_env(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+    source = copy_source(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (tmp_path / "tmp").mkdir()
+    return source, tmp_path, home, repo
+
+
+def test_help_and_version() -> None:
+    help_result = subprocess.run(["bash", str(INSTALLER), "--help"], capture_output=True, text=True)
+    version_result = subprocess.run(["bash", str(INSTALLER), "--version"], capture_output=True, text=True)
+    assert help_result.returncode == 0 and "--host" in help_result.stdout
+    assert version_result.returncode == 0 and "taskpilot-installer" in version_result.stdout
+
+
+def test_qoder_auto_install_is_idempotent(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    binaries = tmp_path / "bin"
+    state = tmp_path / "qoder-state"
+    log = tmp_path / "qoder-log"
+    fake_qoder(binaries, state, log)
+
+    first = run_installer(
+        source, tmp_path, home, repo, "--host", "auto", path=binaries, qoder_state=state, qoder_log=log
+    )
+    second = run_installer(
+        source, tmp_path, home, repo, "--host", "auto", path=binaries, qoder_state=state, qoder_log=log
+    )
+
+    assert first.returncode == 0, first.stderr
+    assert 'result="installed"' in first.stdout
+    assert second.returncode == 0, second.stderr
+    assert 'result="already-installed"' in second.stdout
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert sum(call[:2] == ["plugin", "install"] for call in calls) == 1
+    assert not list((tmp_path / "tmp").glob("taskpilot-install.*"))
+
+
+def test_qoder_upgrade_is_forwarded(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    binaries = tmp_path / "bin"
+    state = tmp_path / "qoder-state"
+    log = tmp_path / "qoder-log"
+    fake_qoder(binaries, state, log, version="0.0.9")
+    state.write_text(json.dumps(["user"]), encoding="utf-8")
+
+    result = run_installer(
+        source, tmp_path, home, repo, "--host", "qoder", "--upgrade",
+        path=binaries, qoder_state=state, qoder_log=log,
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert ["plugin", "uninstall", "taskpilot", "--scope", "user", "--keep-data"] in calls
+    assert sum(call[:2] == ["plugin", "install"] for call in calls) == 1
+
+
+def test_cursor_dry_run_install_and_repeat(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    dry_run = run_installer(source, tmp_path, home, repo, "--host", "cursor", "--dry-run")
+    assert dry_run.returncode == 0, dry_run.stderr
+    assert not (home / ".cursor").exists()
+
+    installed = run_installer(source, tmp_path, home, repo, "--host", "cursor")
+    repeated = run_installer(source, tmp_path, home, repo, "--host", "cursor")
+    assert installed.returncode == 0, installed.stderr
+    assert repeated.returncode == 0, repeated.stderr
+    assert 'result="already-installed"' in repeated.stdout
+    assert (home / ".cursor/plugins/local/taskpilot/scripts/task_runner.py").is_file()
+    assert (home / ".cursor/taskpilot/install-receipt.json").is_file()
+
+
+def test_cursor_rejects_non_local_scope(installer_env) -> None:
+    source, tmp_path, home, repo = installer_env
+    result = run_installer(source, tmp_path, home, repo, "--host", "cursor", "--scope", "user")
+    assert result.returncode == 2
+    assert "only supports --scope local" in result.stderr
+    assert not (home / ".cursor").exists()
+
+
+def test_fetch_failure_cleans_temporary_directory(installer_env) -> None:
+    _, tmp_path, home, repo = installer_env
+    result = run_installer(tmp_path / "missing-source", tmp_path, home, repo, "--host", "cursor")
+    assert result.returncode != 0
+    assert not list((tmp_path / "tmp").glob("taskpilot-install.*"))

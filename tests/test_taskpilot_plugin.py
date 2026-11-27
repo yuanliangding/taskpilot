@@ -50,6 +50,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "args = sys.argv[1:]\n"
         "with Path(os.environ['FAKE_QODER_LOG']).open('a') as f: f.write(json.dumps(args)+'\\n')\n"
         "state = Path(os.environ['FAKE_QODER_STATE'])\n"
+        "version_file = Path(os.environ['FAKE_QODER_STATE'] + '.version')\n"
         "def scopes():\n"
         "    return json.loads(state.read_text()) if state.exists() else []\n"
         "if args[:2] == ['plugin', 'validate'] and os.environ.get('FAKE_QODER_FAIL'):\n"
@@ -59,11 +60,15 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    current = scopes()\n"
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
+        "    version_file.write_text('0.1.0')\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
         "    state.write_text(json.dumps([item for item in scopes() if item != scope]))\n"
+        "    version_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
-        "    print(json.dumps([{'name': 'taskpilot', 'scope': scope} for scope in scopes()]))\n",
+        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.1.0')\n"
+        "    source = os.environ.get('FAKE_QODER_SOURCE', 'taskpilot@local')\n"
+        "    print(json.dumps([{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': source} for scope in scopes()]))\n",
         encoding="utf-8",
     )
     cli.chmod(0o755)
@@ -179,6 +184,38 @@ class TestCursor:
         assert (home / ".cursor/commands/taskpilot.md").is_file()
         assert (home / ".cursor/taskpilot/install-receipt.json").is_file()
 
+    def test_same_version_is_idempotent(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local")
+        assert result.returncode == 0, result.stderr
+        assert 'result="already-installed"' in result.stdout
+
+    def test_managed_upgrade_replaces_older_receipt(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        receipt_file = home / ".cursor/taskpilot/install-receipt.json"
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        receipt["version"] = "0.0.9"
+        receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+        result = run(
+            plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local", "--upgrade"
+        )
+        assert result.returncode == 0, result.stderr
+        assert 'result="installed"' in result.stdout
+        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == "0.1.0"
+
+    def test_upgrade_refuses_modified_install(self, install_env) -> None:
+        plugin, home, repo, _ = install_env
+        assert run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local").returncode == 0
+        changed = home / ".cursor/plugins/local/taskpilot/README.md"
+        changed.write_text("manual edit", encoding="utf-8")
+        result = run(
+            plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local", "--upgrade"
+        )
+        assert result.returncode == 2 and "已被修改" in result.stderr
+        assert changed.read_text(encoding="utf-8") == "manual edit"
+
     def test_cursor_rejects_non_local_scope(self, install_env) -> None:
         plugin, home, repo, _ = install_env
         result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "project")
@@ -201,14 +238,53 @@ class TestQoder:
         assert calls.count(["plugin", "list", "--json"]) == 3
         assert all("--scope" not in call for call in calls if call[:2] == ["plugin", "list"])
 
-    def test_existing_same_scope_is_not_overwritten(self, install_env) -> None:
+    def test_existing_same_version_is_idempotent(self, install_env) -> None:
         plugin, home, repo, tmp_path = install_env
         binaries = fake_qoder(tmp_path)
         (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
         result = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
-        assert result.returncode == 2 and "拒绝覆盖" in result.stderr
+        assert result.returncode == 0, result.stderr
+        assert 'result="already-installed"' in result.stdout
         calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
         assert not any(call[:2] == ["plugin", "install"] for call in calls)
+        assert not any(call[:2] == ["plugin", "uninstall"] for call in calls)
+
+    def test_different_version_requires_upgrade(self, install_env, monkeypatch) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        monkeypatch.setenv("FAKE_QODER_VERSION", "0.0.9")
+        (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
+        result = run(plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", path=binaries)
+        assert result.returncode == 2 and "--upgrade" in result.stderr
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert not any(call[:2] == ["plugin", "install"] for call in calls)
+
+    def test_upgrade_reinstalls_local_plugin(self, install_env, monkeypatch) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        monkeypatch.setenv("FAKE_QODER_VERSION", "0.0.9")
+        (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
+        result = run(
+            plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", "--upgrade", path=binaries
+        )
+        assert result.returncode == 0, result.stderr
+        assert 'result="installed"' in result.stdout
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert ["plugin", "uninstall", "taskpilot", "--scope", "local", "--keep-data"] in calls
+        assert ["plugin", "install", str(plugin), "--scope", "local"] in calls
+
+    def test_upgrade_rejects_marketplace_install(self, install_env, monkeypatch) -> None:
+        plugin, home, repo, tmp_path = install_env
+        binaries = fake_qoder(tmp_path)
+        monkeypatch.setenv("FAKE_QODER_VERSION", "0.0.9")
+        monkeypatch.setenv("FAKE_QODER_SOURCE", "taskpilot@some-marketplace")
+        (tmp_path / "qoder-state").write_text(json.dumps(["local"]), encoding="utf-8")
+        result = run(
+            plugin, "install.py", home, repo, "--host", "qoder", "--scope", "local", "--upgrade", path=binaries
+        )
+        assert result.returncode == 2 and "本地插件" in result.stderr
+        calls = [json.loads(line) for line in (tmp_path / "qoder-log").read_text().splitlines()]
+        assert not any(call[:2] == ["plugin", "uninstall"] for call in calls)
 
     def test_other_scope_does_not_false_positive(self, install_env) -> None:
         plugin, home, repo, tmp_path = install_env

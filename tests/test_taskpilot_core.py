@@ -10,6 +10,7 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -39,7 +40,7 @@ def commit(repo: Path, message: str, trailer: str | None = None) -> str:
 
 
 def args(repo: Path, command: str, **values: object) -> argparse.Namespace:
-    base = {"repo": str(repo), "tasks": "docs/tasks/tasks.md", "status": "docs/tasks/status.md"}
+    base: dict[str, object] = {"repo": str(repo), "tasks": "docs/tasks/tasks.md", "status": "docs/tasks/status.md"}
     base.update(values)
     return argparse.Namespace(command=command, **base)
 
@@ -77,7 +78,7 @@ def activate(repo: Path) -> None:
     assert core.activate(args(repo, "activate"))["result"] == "active"
 
 
-def status_rows(repo: Path) -> list[core.Status]:
+def status_rows(repo: Path) -> list[Any]:
     return core.parse_status(repo / "docs/tasks/status.md")
 
 
