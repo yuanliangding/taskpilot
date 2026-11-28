@@ -73,7 +73,7 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         "templates/taskpilot.toml", "templates/tasks.md", "templates/status.md",
         "templates/task_detail.md", "templates/agents.toml", "templates/routing.toml",
         "templates/workspace_README.md", "templates/workspace_AGENTS.md",
-        "README.md", "README.en.md", "GUIDE.md", "GUIDE.en.md",
+        "README.md", "README.en.md", "GUIDE.md", "GUIDE.en.md", "DESIGN.md", "DESIGN.en.md",
         ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
     )
     for relative in required:

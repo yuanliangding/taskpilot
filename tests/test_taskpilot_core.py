@@ -70,6 +70,7 @@ def remote(tmp_path: Path) -> Path:
     git(seed, "config", "user.name", "TaskPilot Test")
     git(seed, "config", "user.email", "taskpilot@example.invalid")
     core.init_project(args(seed, "init"))
+    set_isolation(seed, "in-place")
     (seed / "docs/tasks/tasks.md").write_text(
         "# tasks\nTASK-0001 | 第一个任务\nTASK-0002 | 第二个任务\n", encoding="utf-8"
     )
@@ -89,6 +90,14 @@ def clone(remote: Path, name: str, tmp_path: Path) -> Path:
 
 def activate(repo: Path) -> None:
     assert core.activate(args(repo, "activate"))["result"] == "active"
+
+
+def set_isolation(repo: Path, mode: str) -> None:
+    path = repo / core.DEFAULT_CONFIG
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines()
+             if not line.startswith("isolation =")]
+    lines.insert(lines.index('remote = "origin"') + 1, f'isolation = "{mode}"')
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def status_rows(repo: Path) -> list[Any]:
@@ -248,6 +257,7 @@ class TestFormats:
             ("TASK-0001", detail.read_text(encoding="utf-8").strip())
         ]
         assert (tmp_path / core.DEFAULT_CONFIG).is_file()
+        assert core.Config.load(tmp_path).isolation == "worktree"
         assert not (tmp_path / OLD_CONFIG_NAME).exists()
         assert "本目录只供 **TaskPilot Agent任务精灵** 使用" in (tmp_path / "taskpilot/README.md").read_text(encoding="utf-8")
         assert "AI 工具必读" in (tmp_path / "taskpilot/AGENTS.md").read_text(encoding="utf-8")
@@ -491,7 +501,17 @@ class TestCleanup:
 
 
 class TestLifecycle:
-    def test_init_commit_creates_pushes_and_allows_activate(self, tmp_path: Path) -> None:
+    def test_missing_isolation_keeps_legacy_in_place_mode(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(tmp_path, "init"))
+        path = tmp_path / core.DEFAULT_CONFIG
+        lines = [line for line in path.read_text(encoding="utf-8").splitlines()
+                 if not line.startswith("isolation =")]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        assert core.Config.load(tmp_path).isolation == "in-place"
+
+    def test_init_commit_skips_user_hooks_and_allows_activate(self, tmp_path: Path) -> None:
         bare = tmp_path / "remote.git"
         bare.mkdir()
         git(bare, "init", "--bare")
@@ -506,9 +526,18 @@ class TestLifecycle:
         git(seed, "remote", "add", "origin", str(bare))
         git(seed, "push", "-u", "origin", "main")
         repo = clone(bare, "worker", tmp_path)
+        marker = tmp_path / "user-hook-ran"
+        for name in ("post-commit", "pre-push"):
+            hook = repo / f".git/hooks/{name}"
+            hook.write_text(
+                f"#!/bin/sh\nprintf '{name}\\n' >> '{marker.as_posix()}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            hook.chmod(0o755)
 
         result = core.init_project(args(repo, "init", commit=True))
 
+        assert not marker.exists()
         assert result["committed"] == "true" and result["pushed"] == "true"
         assert (repo / core.DEFAULT_CONFIG).is_file()
         assert not (repo / OLD_CONFIG_NAME).exists()
@@ -574,7 +603,7 @@ class TestLifecycle:
             core.init_project(args(repo, "init", commit=True))
         assert not (repo / OLD_CONFIG_NAME).exists()
 
-    def test_init_commit_rejects_existing_post_commit_hook(self, tmp_path: Path) -> None:
+    def test_init_commit_preserves_existing_user_post_commit_hook(self, tmp_path: Path) -> None:
         bare = tmp_path / "remote.git"
         bare.mkdir()
         git(bare, "init", "--bare")
@@ -593,8 +622,10 @@ class TestLifecycle:
         hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         hook.chmod(0o755)
 
-        with pytest.raises(core.TaskPilotError, match="post-commit"):
-            core.init_project(args(repo, "init", commit=True))
+        result = core.init_project(args(repo, "init", commit=True))
+
+        assert result["pushed"] == "true"
+        assert hook.read_text(encoding="utf-8") == "#!/bin/sh\nexit 1\n"
         assert not (repo / OLD_CONFIG_NAME).exists()
 
     def test_init_commit_rejects_unpushed_local_commits(self, tmp_path: Path) -> None:
@@ -1597,3 +1628,287 @@ class TestLifecycle:
         )
         for forbidden in ("TrustedPDE", "Qoder", "Cursor", "gate-quick", "frontend/"):
             assert forbidden not in text
+
+
+class TestWorktreeIsolation:
+    def test_activation_preserves_user_checkout_and_uses_private_hook(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        user_file = repo / "user.txt"
+        user_file.write_text("committed baseline\n", encoding="utf-8")
+        commit(repo, "test: user baseline")
+        git(repo, "push")
+        user_file.write_text("user modification\n", encoding="utf-8")
+        staged = repo / "staged.txt"
+        staged.write_text("user staging\n", encoding="utf-8")
+        git(repo, "add", "staged.txt")
+        untracked = repo / "untracked.txt"
+        untracked.write_text("user untracked\n", encoding="utf-8")
+        user_hook = repo / ".git/hooks/post-commit"
+        user_hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        user_hook.chmod(0o755)
+        before_head = git(repo, "rev-parse", "HEAD")
+        before_status = git(repo, "status", "--porcelain")
+
+        result = core.activate(args(repo, "activate"))
+        workspace = Path(result["workspace"])
+        session = core.load_session(core.state_dir(repo, core.Git(repo)))
+
+        assert result["isolation"] == "worktree"
+        assert workspace.is_relative_to(repo / ".git/taskpilot/worktrees")
+        assert workspace != repo and workspace.is_dir()
+        assert git(repo, "branch", "--show-current") == "main"
+        assert git(workspace, "branch", "--show-current") == session["branch"]
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert git(repo, "status", "--porcelain") == before_status
+        assert user_file.read_text(encoding="utf-8") == "user modification\n"
+        assert git(repo, "show", ":staged.txt") == "user staging"
+        assert untracked.read_text(encoding="utf-8") == "user untracked\n"
+        assert user_hook.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
+        assert git(repo, "config", "--get", "core.hooksPath", check=False) == ""
+        private_hook = core.hook_path(workspace, core.Git(workspace))
+        assert private_hook.is_relative_to(repo / ".git/taskpilot/hooks")
+        assert core.managed_hook_matches(private_hook, core.state_dir(repo, core.Git(repo)))
+        resumed = core.activate(args(repo, "activate"))
+        assert resumed["resumed"] == "true"
+        assert resumed["workspace"] == str(workspace)
+        status = core.status_project(args(repo, "status"))
+        assert status["isolation"] == "worktree"
+        assert status["user_worktree_clean"] == "false"
+
+    def test_resume_syncs_only_isolated_workspace_when_profile_changes(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        user_file = repo / "user.txt"
+        user_file.write_text("keep local\n", encoding="utf-8")
+        before_head = git(repo, "rev-parse", "HEAD")
+        before_status = git(repo, "status", "--porcelain")
+        before_agents = (repo / "docs/tasks/agents.toml").read_text(encoding="utf-8")
+        activated = core.activate(args(repo, "activate"))
+        workspace = Path(activated["workspace"])
+        writer = clone(remote, "writer", tmp_path)
+        (writer / "docs/tasks/agents.toml").write_text(
+            'version = 1\ndefault_profile = "alpha"\n\n'
+            '[tools.alpha]\nmodels = ["m1"]\n\n'
+            '[profiles.alpha]\ntool = "alpha"\nmodels = ["m1"]\nenabled = true\n',
+            encoding="utf-8",
+        )
+        commit(writer, "test: change remote execution profile")
+        git(writer, "push")
+
+        with pytest.raises(core.TaskPilotError, match="档案"):
+            core.activate(args(repo, "activate"))
+
+        assert (workspace / "docs/tasks/agents.toml").is_file()
+        assert (repo / "docs/tasks/agents.toml").read_text(encoding="utf-8") == before_agents
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert git(repo, "status", "--porcelain") == before_status
+        assert user_file.read_text(encoding="utf-8") == "keep local\n"
+        assert core.load_session(core.state_dir(repo, core.Git(repo)))["active"] is True
+        assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+        assert git(repo, "rev-parse", "HEAD") == before_head
+
+    def test_remote_sync_and_completion_never_move_user_head(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        user_file = repo / "user.txt"
+        user_file.write_text("keep local\n", encoding="utf-8")
+        before_head = git(repo, "rev-parse", "HEAD")
+        before_tasks = (repo / "docs/tasks/tasks.md").read_text(encoding="utf-8")
+        before_status = (repo / "docs/tasks/status.md").read_text(encoding="utf-8")
+        activated = core.activate(args(repo, "activate"))
+        workspace = Path(activated["workspace"])
+        session = core.load_session(core.state_dir(repo, core.Git(repo)))
+        writer = clone(remote, "writer", tmp_path)
+        (writer / "docs/tasks/tasks.md").write_text(
+            "# tasks\nTASK-0001 | 远程隔离任务\nTASK-0002 | 第二个任务\n", encoding="utf-8"
+        )
+        commit(writer, "test: publish remote task")
+        git(writer, "push")
+
+        claimed = core.claim(args(repo, "claim"))
+
+        assert claimed["description"] == "远程隔离任务"
+        assert claimed["workspace"] == str(workspace)
+        assert (repo / "docs/tasks/tasks.md").read_text(encoding="utf-8") == before_tasks
+        assert (repo / "docs/tasks/status.md").read_text(encoding="utf-8") == before_status
+        (workspace / "result.txt").write_text("done in isolated worktree\n", encoding="utf-8")
+        private_hook = core.hook_path(workspace, core.Git(workspace))
+        assert private_hook.is_file()
+        business = commit(workspace, "feat: complete isolated task", "Taskpilot-Task: TASK-0001")
+        assert private_hook.is_file()
+        assert git(workspace, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+        assert git(remote, "show-ref", "--verify", f"refs/heads/{session['branch']}", check=False) == ""
+        completed = core.complete(args(repo, "complete", task="TASK-0001", note="隔离验证通过"))
+        assert completed["commit"] == business
+        assert core.parse_status(workspace / "docs/tasks/status.md")[0].state == "已完成"
+        assert (repo / "docs/tasks/status.md").read_text(encoding="utf-8") == before_status
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert user_file.read_text(encoding="utf-8") == "keep local\n"
+        assert not (repo / "result.txt").exists()
+        assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+        assert not workspace.exists()
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert user_file.read_text(encoding="utf-8") == "keep local\n"
+
+    def test_dirty_isolated_worktree_is_preserved_on_deactivate_and_cleanup(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        activated = core.activate(args(repo, "activate"))
+        workspace = Path(activated["workspace"])
+        dirty = workspace / "partial.txt"
+        dirty.write_text("preserve partial work\n", encoding="utf-8")
+        directory = core.state_dir(repo, core.Git(repo))
+
+        with pytest.raises(core.TaskPilotError, match="保留会话与现场"):
+            core.deactivate(args(repo, "deactivate"))
+
+        assert workspace.is_dir() and dirty.read_text(encoding="utf-8") == "preserve partial work\n"
+        assert core.load_session(directory)["active"] is True
+        session = core.load_session(directory)
+        session["active"] = False
+        core.save_session(directory, session)
+        assert core.cleanup_project(args(repo, "cleanup")) == {
+            "result": "preserved", "reason": "worktree.dirty"
+        }
+        assert dirty.is_file() and (directory / "session.json").is_file()
+
+    def test_preactivation_signals_publish_remotely_without_moving_user_head(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        before_head = git(repo, "rev-parse", "HEAD")
+        before_status = git(repo, "status", "--porcelain")
+
+        stopped = core.stop_project(args(repo, "stop"))
+
+        assert stopped["result"] == "stopped"
+        assert stopped["local_applied"] == "false"
+        assert core.Git(remote).stop_signal("main") == "stop"
+        assert core.status_project(args(repo, "status"))["stopped"] == "true"
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert git(repo, "status", "--porcelain") == before_status
+        resumed = core.resume_project(args(repo, "resume"))
+        assert resumed["result"] == "resumed"
+        assert resumed["local_applied"] == "false"
+        assert core.status_project(args(repo, "status"))["stopped"] == "false"
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert git(repo, "status", "--porcelain") == before_status
+
+    def test_isolated_lifecycle_never_runs_user_hooks(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        marker = tmp_path / "user-hook-ran"
+        for name in ("post-checkout", "pre-push"):
+            hook = repo / f".git/hooks/{name}"
+            hook.write_text(
+                f"#!/bin/sh\nprintf '{name}\\n' >> '{marker.as_posix()}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            hook.chmod(0o755)
+
+        activated = core.activate(args(repo, "activate"))
+        workspace = Path(activated["workspace"])
+        assert not marker.exists()
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+        assert not marker.exists()
+        (workspace / "result.txt").write_text("done\n", encoding="utf-8")
+        commit(workspace, "feat: isolated task", "Taskpilot-Task: TASK-0001")
+        assert not marker.exists()
+        assert core.stop_project(args(repo, "stop"))["result"] == "stopped"
+        assert not marker.exists()
+
+    def test_cleanup_can_remove_worktree_while_cwd_is_inside(
+        self, remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        activated = core.activate(args(repo, "activate"))
+        workspace = Path(activated["workspace"])
+        directory = core.state_dir(repo, core.Git(repo))
+        session = core.load_session(directory)
+        session["active"] = False
+        core.save_session(directory, session)
+        monkeypatch.chdir(workspace)
+
+        assert core.cleanup_project(args(repo, "cleanup", dry_run=False))["result"] == "cleaned"
+
+        assert not workspace.exists()
+        assert Path.cwd() == repo
+        assert not (directory / "session.json").exists()
+
+    def test_unpublished_isolated_commit_is_preserved_on_deactivate_and_cleanup(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        activated = core.activate(args(repo, "activate"))
+        workspace = Path(activated["workspace"])
+        empty_hooks = tmp_path / "empty-hooks"
+        empty_hooks.mkdir()
+        git(
+            workspace, "-c", f"core.hooksPath={empty_hooks.as_posix()}",
+            "commit", "--allow-empty", "-m", "test: unpublished isolated commit",
+        )
+        unpublished = git(workspace, "rev-parse", "HEAD")
+        directory = core.state_dir(repo, core.Git(repo))
+
+        with pytest.raises(core.TaskPilotError, match="未同步提交"):
+            core.deactivate(args(repo, "deactivate"))
+
+        assert git(workspace, "rev-parse", "HEAD") == unpublished
+        assert core.load_session(directory)["active"] is True
+        session = core.load_session(directory)
+        session["active"] = False
+        core.save_session(directory, session)
+        assert core.cleanup_project(args(repo, "cleanup")) == {
+            "result": "preserved", "reason": "worktree.unpublished"
+        }
+        assert workspace.is_dir()
+        assert git(workspace, "rev-parse", "HEAD") == unpublished
+        assert (directory / "session.json").is_file()
+
+    def test_unpushed_managed_changes_are_not_used_as_isolated_baseline(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        tasks = repo / "docs/tasks/tasks.md"
+        tasks.write_text("# tasks\nTASK-0001 | local only\nTASK-0002 | 第二个任务\n", encoding="utf-8")
+        commit(repo, "test: unpushed managed change")
+
+        with pytest.raises(core.TaskPilotError, match="托管文件与远端不同"):
+            core.activate(args(repo, "activate"))
+
+        assert not list((repo / ".git/taskpilot/worktrees").glob("*"))
+        assert not (repo / ".git/taskpilot/runner.lock").exists()
+        assert "local only" in tasks.read_text(encoding="utf-8")

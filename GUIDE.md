@@ -32,6 +32,31 @@ TaskPilot 精灵核心只做四件事：读取任务、过滤路由、发布状�
 - `.git/taskpilot/` 保存会话锁、临时索引和 Hook 散列，仅存在本地，不会提交。
 - 自定义 `--tasks` 目录时，配置仍统一放在 `taskpilot/config.toml`；任务、状态和执行档案放在指定目录，并在该目录生成 `README.md` 与 `AGENTS.md`。
 
+### Git worktree 隔离
+
+新初始化项目默认设置 `git.isolation = "worktree"`。TaskPilot 不创建独立仓库，而是在同一 Git common dir 下创建 linked worktree；普通主工作区中的路径为 `.git/taskpilot/worktrees/<uuid>`。会话元数据、锁和私有 Hook 也位于 `.git/taskpilot/`，不会提交。
+
+```toml
+[git]
+remote = "origin"
+isolation = "worktree"
+```
+
+| 模式 | 任务执行位置 | 隔离保障 |
+| --- | --- | --- |
+| `worktree` | TaskPilot 私有 linked worktree | 用户主工作区文件、index 和 HEAD 不因任务流程移动 |
+| `in-place` | 用户当前工作目录 | 仅检查托管文件并保护同步冲突，不提供完整隔离 |
+
+旧配置缺少 `isolation` 时仍使用 `in-place`，避免升级后改变执行目录。切换到 `worktree` 前，先完成或交接进行中的任务，并提交推送配置。
+
+激活时，TaskPilot 从 fetch 后的 `origin/<用户分支>` 创建本地私有分支，而不是从用户 HEAD 创建。`claim` 返回 `workspace` 后，Agent 必须切换到该目录修改文件、验证和提交；业务提交使用 `Taskpilot-Task: <任务ID>` trailer。私有 Hook 把提交推送到 `HEAD:refs/heads/<用户原远端分支>`，远端不会出现私有分支。
+
+隔离模式下，TaskPilot 不代用户 stash、restore、clean、提交或重置主工作区业务改动，不覆盖用户 Hook，也不自动把任务结果合并回主工作区。用户主工作区的状态文件可能暂时显示旧状态；稍后应自行 pull/rebase 并处理与本地修改的冲突。首次 `init --commit` 是例外：它在主工作区创建并提交 TaskPilot 初始文件，但不会提交无关改动或触发用户 Hook。
+
+停用和清理只删除干净、与 upstream 完全同步且 Hook 散列一致的隔离工作区。脏工作区、未同步提交、未知会话、被修改 Hook 和符号链接都会保留。`status` 的 `clean` 指活动执行工作区，`user_worktree_clean` 指用户主工作区；后者在隔离模式下只作提示，不是启动阻断。
+
+完整目录布局、远端模型、影响范围和安全边界见[工作区隔离与数据安全设计](DESIGN.md)。所谓安全保障是流程隔离和防误操作，不是加密、备份或灾难恢复；不要向任务、状态或会话中写入密钥。
+
 ## 安装、升级与卸载
 
 ### 环境要求
@@ -113,7 +138,7 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --uninstall --dry-run
 ```
 
-卸载**不会删除**项目中的 `taskpilot/` 工作目录。对于当前项目，它还会删除未活动且散列校验通过的受管 Hook、会话锁、会话文件和临时索引；活动会话、无法识别的会话、被手改的 Hook 或符号链接会保留并提示。重复卸载会报告 `not-installed`。Cursor 安装文件被手改或回执异常时会拒绝删除；若安装文件已手动删除但回执仍有效，则会清理剩余回执和空目录。
+卸载**不会删除**项目中的 `taskpilot/` 工作目录。对于当前项目，它还会删除未活动且散列校验通过的受管 Hook、会话锁、会话文件和临时索引；隔离模式还要求工作区干净且与 upstream 完全同步，才会删除 worktree 和私有分支。活动会话、无法识别的会话、被手改的 Hook、脏工作区、未同步提交或符号链接会保留并提示。重复卸载会报告 `not-installed`。Cursor 安装文件被手改或回执异常时会拒绝删除；若安装文件已手动删除但回执仍有效，则会清理剩余回执和空目录。
 
 也可单独预览或清理项目运行态，而不卸载插件：
 
@@ -136,7 +161,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## 第一次使用
 
-启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、TaskPilot 托管文件没有未提交改动，且没有进行中的 merge / rebase / cherry-pick。与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交，且不存在 `post-commit` Hook；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。若远端已更新且工作区有改动，TaskPilot 会暂停拉取，避免覆盖现场。
+启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、TaskPilot 托管文件没有未提交改动，且没有进行中的 merge / rebase / cherry-pick。与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。已有 `post-commit` 或 `pre-push` Hook 不会被初始化提交或 TaskPilot push 触发。隔离模式还要求主工作区 HEAD 中的托管文件与远端一致；`in-place` 模式在远端已更新且工作区有改动时会暂停拉取，避免覆盖现场。
 
 ### 自动初始化
 
@@ -199,7 +224,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 `stop` 不是强制杀进程：
 
 1. 立即发布 `Taskpilot: stop` 信号。
-2. 如果当前没有进行中的任务，清理 Hook 和会话锁。
+2. 如果当前没有进行中的任务，清理私有 Hook 和会话锁；隔离模式仅在 worktree 干净、已同步且 Hook 未修改时删除 worktree，否则保留现场并报告。
 3. 如果当前任务正在执行，让它继续完成或失败，然后退出循环。
 4. IDE 会话关闭也会停止循环，状态不会丢失。
 
@@ -221,7 +246,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
 ```
 
-`stop` / `resume` 通过 Git 空提交发布精确控制信号；当前工作区有未提交改动时也不会覆盖或清理现场。
+`stop` / `resume` 通过 Git 空提交发布精确控制信号，不覆盖或清理现场。隔离会话已激活时在私有 worktree 应用本地信号；配置为 `worktree` 但尚未激活时只发布远端信号，不 pull 或移动用户主分支。`in-place` 保持原有本地应用行为。
 
 ## 两阶段领取握手
 
@@ -397,7 +422,7 @@ TaskPilot 不会：
 - 在登记或认领推送失败后开始实施；
 - 打印远端 URL 或把凭据写入日志。
 
-TaskPilot 托管文件有未提交改动、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝；无关工作区改动不会被当作阻断。若远端已更新且工作区有改动，同步会暂停，冲突现场和无关改动都会原样保留。
+TaskPilot 托管文件有未提交改动、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝；无关工作区改动不会被当作阻断。隔离模式在主工作区 HEAD 的托管文件与远端不同、私有工作区脏或存在未同步提交时拒绝创建、停用或删除，并保留现场。`in-place` 模式若远端已更新且工作区有改动，同步会暂停，冲突现场和无关改动都会原样保留。
 
 ## 发布与维护打包
 
@@ -541,3 +566,15 @@ dist/taskpilot-cursor-<version>.zip.sha256
 **支持哪些宿主？**
 
 当前支持 Qoder 和 Cursor，二者共享同一套 Python 精灵核心。
+
+**任务会修改我当前目录里的文件吗？**
+
+`worktree` 模式下，激活后的文件修改、验证和业务提交都在 `claim` 返回的 `workspace` 中进行，不修改用户主工作区。首次初始化仍会在主工作区创建 TaskPilot 初始提交；旧 `in-place` 模式不提供此隔离。
+
+**为什么主目录里的任务状态没有更新？**
+
+活动队列在私有 worktree 中维护状态并推送远端，不会自动 checkout 或合并回用户主工作区。请在方便时自行 pull/rebase；存在本地修改时由你处理冲突。
+
+**哪些数据有安全保障？**
+
+用户主工作区文件、index、HEAD 和已有 Hook 受流程隔离保护；私有工作区的脏改动和未同步提交会阻止停用或清理。这些保护不是加密、备份或防恶意篡改。远端数据依赖 Git 仓库权限，本地 `.git/taskpilot/` 依赖操作系统权限，强制删除仍可能丢失现场。详见[数据安全设计](DESIGN.md)。

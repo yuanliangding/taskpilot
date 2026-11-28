@@ -48,7 +48,7 @@ Run the following in a Qoder or Cursor conversation:
 /taskpilot start
 ```
 
-If the project is not initialized, Agent Task Spirit creates the configuration, task, status, and routing files plus the greeting demo, commits only those initial files, pushes them to `origin`, and then continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed or cleaned automatically. Automatic initialization is still rejected when unpushed commits or a `post-commit` hook already exist, preventing unrelated publication or project logic from running. Synchronization also pauses when the remote has advanced and the worktree has changes, avoiding overwrites.
+If the project is not initialized, Agent Task Spirit creates the configuration, task, status, and routing files plus the greeting demo, commits only those initial files, pushes them to `origin`, and then continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed or cleaned automatically; existing user hooks are neither overwritten nor triggered. Initialization is the only phase that creates a commit in the user's primary worktree. Initialized projects execute tasks in a separate Git worktree by default, so task workflows do not move the primary worktree's files, index, or HEAD.
 
 ### 3. Stop and Resume
 
@@ -77,6 +77,14 @@ Append new IDs only at the end of the table. Do not modify, delete, or renumber 
 
 For a complex task, write the full description in a standalone file and keep only an `@relative-path.md` reference in the table. For example, use `| TASK-0004 | @tasks/TASK-0004.md |` and write the content in `taskpilot/tasks/TASK-0004.md`. See the [guide](GUIDE.en.md) for formats, routing, and recovery details.
 
+## Worktree Isolation and Data Safety
+
+New projects default to `git.isolation = "worktree"`: TaskPilot creates a linked worktree under `.git/taskpilot/worktrees/<uuid>` in the same repository, executes tasks on a local private branch, and pushes commits to the user's original remote branch. It does not create a separate repository or automatically stash, commit, clean, or reset business changes in the primary worktree.
+
+Task implementation must use the `workspace` returned by `claim`. The primary worktree may still show stale task status; task results are not merged back automatically, so pull/rebase and resolve conflicts when convenient. Deactivation or cleanup preserves the scene when the isolated worktree is dirty, has unsynchronized commits, has a modified hook, or contains symbolic links.
+
+These guarantees provide workflow isolation and protection against mistakes, not encryption or backup. Remote task data follows Git repository permissions; local `.git/taskpilot/` runtime state is not a backup, and forced deletion can still lose work. Older configurations without `git.isolation` continue using `in-place`, which does not provide full worktree isolation. See the [Worktree Isolation and Data Safety Design](DESIGN.en.md) for the full design, impact, and boundaries.
+
 ## Where the Data Lives
 
 - `taskpilot/config.toml`: project configuration; both default and custom task directories use this path.
@@ -89,7 +97,7 @@ For a complex task, write the full description in a standalone file and keep onl
 
 `taskpilot/` is dedicated to TaskPilot. It is not a directory for business documentation, system design, or source code. Commit and push the entire directory with the project; do not add it to `.gitignore`. This lets computers and agents collaborate through the same remote queue. Other AI tools should read its `AGENTS.md`, `tasks.md`, and `status.md` before starting work.
 
-Session locks, temporary indexes, and hook hashes live in `.git/taskpilot/`. They are local-only and must not be committed. Uninstall preserves the project workspace and removes only local runtime files verified as TaskPilot-managed and inactive. Active sessions or manually modified hooks are preserved and reported.
+Session locks, session metadata, temporary indexes, isolated worktrees, and private hooks live in `.git/taskpilot/` under the Git common dir. They are local-only and must not be committed. For a normal primary worktree this is usually `<repository>/.git/taskpilot/`; if the user is already in a linked worktree, it lives in the shared common dir. Uninstall preserves the project workspace and removes only runtime state verified as TaskPilot-managed, inactive, clean, and synchronized. Active or unknown sessions, dirty worktrees, unsynchronized commits, modified hooks, and symbolic links are preserved and reported.
 
 ## Releasing
 
@@ -123,3 +131,4 @@ See [Release and Maintenance Packaging](GUIDE.en.md#release-and-maintenance-pack
 ## Learn More
 
 - [Guide](GUIDE.en.md): architecture, full commands, task formats, routing, failure recovery, and FAQ.
+- [Worktree Isolation and Data Safety Design](DESIGN.en.md): layout, remote model, impact on the user's worktree, and safety boundaries.

@@ -32,6 +32,31 @@ Tasks advance in file order. The core first registers candidate executors, then 
 - `.git/taskpilot/` contains local session locks, temporary indexes, and hook hashes. It is never committed.
 - With a custom `--tasks` directory, configuration still lives at `taskpilot/config.toml`. Tasks, status, and agent profiles are placed in the selected directory, where `README.md` and `AGENTS.md` are also generated.
 
+### Git Worktree Isolation
+
+New projects default to `git.isolation = "worktree"`. TaskPilot does not create a separate repository. It creates a linked worktree under the same Git common dir; in a normal primary worktree, the path is `.git/taskpilot/worktrees/<uuid>`. Session metadata, locks, and private hooks also live in `.git/taskpilot/` and are never committed.
+
+```toml
+[git]
+remote = "origin"
+isolation = "worktree"
+```
+
+| Mode | Task execution location | Isolation guarantee |
+| --- | --- | --- |
+| `worktree` | TaskPilot's private linked worktree | Task workflows do not move primary-worktree files, index, or HEAD |
+| `in-place` | The user's current working directory | Checks managed files and protects sync conflicts only; no full isolation |
+
+Older configurations without `isolation` continue using `in-place`, avoiding a silent execution-directory change after upgrade. Before switching to `worktree`, finish or hand off running tasks and commit/push the configuration.
+
+During activation, TaskPilot creates a local private branch from the fetched `origin/<user branch>`, not from the user's HEAD. After `claim` returns a `workspace`, the agent must switch there to edit files, verify, and commit. Business commits use a `Taskpilot-Task: <task ID>` trailer. The private hook pushes to `HEAD:refs/heads/<user's original remote branch>`, so the remote never receives the private branch.
+
+In isolation mode, TaskPilot does not stash, restore, clean, commit, or reset primary-worktree business changes, overwrite user hooks, or merge task results back automatically. The primary worktree's status files may temporarily show stale state; pull/rebase later and resolve conflicts with local edits yourself. The first `init --commit` is the exception: it creates and commits TaskPilot initial files in the primary worktree, but does not commit unrelated changes or trigger user hooks.
+
+Deactivation and cleanup remove an isolated worktree only when it is clean, fully synchronized with upstream, and its hook hash still matches. Dirty worktrees, unsynchronized commits, unknown sessions, modified hooks, and symbolic links are preserved. In `status`, `clean` describes the active execution worktree and `user_worktree_clean` describes the user's primary worktree; the latter is informational in isolation mode, not a startup blocker.
+
+See the [Worktree Isolation and Data Safety Design](DESIGN.en.md) for the complete layout, remote model, impact, and boundaries. These safety guarantees provide workflow isolation and protection against mistakes, not encryption, backup, or disaster recovery. Never write secrets into tasks, status, or session files.
+
 ## Installation, Upgrade, and Uninstall
 
 ### Requirements
@@ -39,7 +64,7 @@ Tasks advance in file order. The core first registers candidate executors, then 
 - Bash, `curl`, Git, and Python 3.11+
 - Qoder or Cursor installed
 
-A Git branch, upstream, author identity, and clean working tree are **runtime requirements for starting tasks**, not requirements for installing the plugin itself.
+A Git branch, upstream, author identity, and clean TaskPilot-managed files are **runtime requirements for starting tasks**, not requirements for installing the plugin itself. Unrelated worktree changes may remain.
 
 ### One-Click Installation
 
@@ -113,7 +138,7 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --uninstall --dry-run
 ```
 
-Uninstalling **does not delete** the project's `taskpilot/` workspace. For the current project, it also removes inactive managed hooks, session locks, session files, and temporary indexes only when their hashes validate. Active or unrecognized sessions, manually modified hooks, and symbolic links are preserved and reported. Repeated uninstalls report `not-installed`. Cursor uninstall refuses modified installation files or invalid receipts. If installation files were manually removed but the receipt is still valid, it removes the remaining receipt and empty directories.
+Uninstalling **does not delete** the project's `taskpilot/` workspace. For the current project, it also removes inactive managed hooks, session locks, session files, and temporary indexes only when their hashes validate. In isolation mode, it removes the worktree and private branch only when the worktree is clean and fully synchronized with upstream. Active or unrecognized sessions, modified hooks, dirty worktrees, unsynchronized commits, and symbolic links are preserved and reported. Repeated uninstalls report `not-installed`. Cursor uninstall refuses modified installation files or invalid receipts. If installation files were manually removed but the receipt is still valid, it removes the remaining receipt and empty directories.
 
 You can also preview or clean project runtime state without uninstalling the plugin:
 
@@ -136,7 +161,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## First Use
 
-Before starting, make sure the current branch is not detached, Git author identity is configured, TaskPilot-managed files have no uncommitted changes, and no merge, rebase, or cherry-pick is in progress. Unrelated modified, staged, or untracked files may remain. Uninitialized projects must also track an `origin` upstream, have no unpushed local commits, and have no existing `post-commit` hook. Initialized projects must track the remote configured in `taskpilot/config.toml`. If the remote has advanced while the worktree has changes, TaskPilot pauses pulling to avoid overwrites.
+Before starting, make sure the current branch is not detached, Git author identity is configured, TaskPilot-managed files have no uncommitted changes, and no merge, rebase, or cherry-pick is in progress. Unrelated modified, staged, or untracked files may remain. Uninitialized projects must track an `origin` upstream and have no unpushed local commits. Initialized projects must track the remote configured in `taskpilot/config.toml`. Existing `post-commit` or `pre-push` hooks are not triggered by initialization commits or TaskPilot pushes. Isolation mode also requires managed files in the primary HEAD to match the remote. In `in-place` mode, pulling pauses when the remote has advanced while the worktree has changes, avoiding overwrites.
 
 ### Automatic Initialization
 
@@ -199,7 +224,7 @@ The description file can be a complete Markdown document with background, goals,
 `stop` does not forcibly kill a process:
 
 1. It immediately publishes the `Taskpilot: stop` signal.
-2. If no task is running, it removes the hook and session lock.
+2. If no task is running, remove the private hook and session lock. In isolation mode, remove the worktree only when it is clean, synchronized, and its hook is unmodified; otherwise preserve and report the scene.
 3. If a task is running, it lets the task finish or fail before leaving the loop.
 4. Closing the IDE session also stops the loop without losing state.
 
@@ -221,7 +246,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
 ```
 
-`stop` and `resume` publish precise control signals through empty Git commits. They do not overwrite or clean up uncommitted work.
+`stop` and `resume` publish precise control signals through empty Git commits without overwriting or cleaning the scene. An active isolated session applies the local signal in its private worktree. When configured for `worktree` but not yet activated, they publish only the remote signal and do not pull or move the user's primary branch. `in-place` retains its existing local-application behavior.
 
 ## Two-Stage Claim Handshake
 
@@ -397,7 +422,7 @@ TaskPilot does not:
 - begin implementation after a registration or claim push fails;
 - print remote URLs or write credentials to logs.
 
-Startup is rejected when TaskPilot-managed files have uncommitted changes, HEAD is detached, an upstream is missing, or a Git operation is unfinished; unrelated worktree changes are not blockers. If the remote has advanced while the worktree has changes, synchronization pauses and both conflict artifacts and unrelated changes are preserved as-is.
+Startup is rejected when TaskPilot-managed files have uncommitted changes, HEAD is detached, an upstream is missing, or a Git operation is unfinished; unrelated worktree changes are not blockers. Isolation mode refuses creation, deactivation, or deletion and preserves the scene when managed files in the primary HEAD differ from the remote, the private worktree is dirty, or unsynchronized commits exist. In `in-place` mode, synchronization pauses when the remote has advanced while the worktree has changes, preserving conflict artifacts and unrelated changes as-is.
 
 ## Release and Maintenance Packaging
 
@@ -541,3 +566,15 @@ Installing the same version is idempotent. Only an explicit `--upgrade` upgrades
 **Which hosts are supported?**
 
 Qoder and Cursor are currently supported. They share the same Python core.
+
+**Will tasks modify files in my current directory?**
+
+In `worktree` mode, post-activation edits, verification, and business commits happen in the `workspace` returned by `claim`, not in the user's primary worktree. The first initialization still creates a TaskPilot initial commit in the primary worktree; legacy `in-place` mode does not provide this isolation.
+
+**Why is task status unchanged in my primary directory?**
+
+The active queue maintains status in the private worktree and pushes it remotely; it does not automatically check out or merge back into the primary worktree. Pull/rebase when convenient and resolve conflicts with local edits yourself.
+
+**Which data has safety guarantees?**
+
+Primary-worktree files, index, HEAD, and existing hooks are protected by workflow isolation. Dirty private-worktree changes and unsynchronized commits block deactivation or cleanup. These protections are not encryption, backup, or protection against malicious tampering. Remote data depends on Git repository permissions and local `.git/taskpilot/` depends on operating-system permissions; forced deletion can still lose work. See the [data safety design](DESIGN.en.md).

@@ -6,6 +6,7 @@
 - 不要把业务文档、系统设计、源代码、构建产物或其他与任务编排无关的内容放入本目录。实施任务时，业务改动应写入项目对应的正式目录。
 - 其他 AI 工具在撰写文档、系统设计或代码前，应先阅读本目录的 `AGENTS.md`、`README.md`、`tasks.md` 和 `status.md`，避免忽略正在执行或已登记的任务；不得覆盖任务状态或执行档案。
 - 项目配置固定为 `taskpilot/config.toml`；`tasks.md`、`status.md`、`agents.toml` 和 `routing.toml` 是受管文件。任务只能按 `tasks.md` 的规则追加；状态由 TaskPilot 自动维护。
-- 会话锁、临时索引和 Hook 散列位于 Git 本地目录 `.git/taskpilot/`，不属于本目录，也不会提交。
+- 会话锁、临时索引、隔离 worktree 和私有 Hook 位于 Git common dir 的 `.git/taskpilot/`，不属于本目录，也不会提交。新项目默认使用 `git.isolation = "worktree"`；任务实施必须进入 `claim` 返回的 `workspace`，不改动用户主工作区。任务结果不会自动合并回主工作区，由用户稍后自行 pull/rebase。
+- 工作区隔离用于防止误覆盖，不是加密或备份。不要向任务、状态或会话写入密码、令牌或私钥；强制删除本地运行态仍可能丢失未提交现场。
 
 卸载插件不会删除本目录。若确认不再使用 TaskPilot，可在完成或交接任务后单独删除整个工作目录，并提交该删除。

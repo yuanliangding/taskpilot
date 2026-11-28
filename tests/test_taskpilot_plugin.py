@@ -537,6 +537,7 @@ class TestPackaging:
         for readme, guide in (("README.md", "GUIDE.md"), ("README.en.md", "GUIDE.en.md")):
             text = (SOURCE / readme).read_text(encoding="utf-8")
             assert guide in text
+            assert ("DESIGN.en.md" if guide == "GUIDE.en.md" else "DESIGN.md") in text
             assert len(text.splitlines()) < 180
 
     def test_skill_and_launcher_contract(self) -> None:

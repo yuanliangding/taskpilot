@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_QODER_ZIP_BYTES = 20 * 1024 * 1024
 COMMON_DIRECTORIES = ("assets", "bin", "commands", "scripts", "skills", "templates")
 COMMON_FILES = (
-    "CHANGELOG.md", "GUIDE.en.md", "GUIDE.md", "LICENSE", "README.md", "README.en.md",
+    "CHANGELOG.md", "DESIGN.en.md", "DESIGN.md", "GUIDE.en.md", "GUIDE.md", "LICENSE",
+    "README.md", "README.en.md",
 )
 EXCLUDED_NAMES = {
     ".DS_Store",

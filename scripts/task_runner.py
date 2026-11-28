@@ -80,6 +80,7 @@ class Config:
     agents: Path
     routing: Path
     remote: str
+    isolation: str
     idle_minutes: int
     poll_seconds: int
 
@@ -108,6 +109,9 @@ class Config:
         remote = git.get("remote", "origin")
         if not isinstance(remote, str) or not remote.strip():
             raise TaskPilotError("config.remote", "git.remote 必须是非空字符串")
+        isolation = git.get("isolation", "in-place")
+        if isolation not in ("in-place", "worktree"):
+            raise TaskPilotError("config.isolation", "git.isolation 必须是 in-place 或 worktree")
         idle = loop.get("idle_minutes", 10)
         poll = loop.get("poll_seconds", 60)
         if type(idle) is not int or not 1 <= idle <= 720:
@@ -117,7 +121,7 @@ class Config:
         for key in ("require_clean_worktree", "require_task_commit"):
             if policy.get(key) is not True:
                 raise TaskPilotError("config.policy", f"{key} 必须为 true")
-        return cls(root, path, tasks, status, agents, routing, remote, idle, poll)
+        return cls(root, path, tasks, status, agents, routing, remote, isolation, idle, poll)
 
 
 def _managed_paths(config: Config, git: Git) -> list[Path]:
@@ -444,6 +448,25 @@ def atomic_write(path: Path, text: str, mode: int | None = None) -> None:
             os.unlink(temporary)
 
 
+def _hooks_env(directory: Path) -> dict[str, str]:
+    """Disable hooks for one Git command without losing existing config env entries."""
+    try:
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        count = 0
+    return {
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "core.hooksPath",
+        f"GIT_CONFIG_VALUE_{count}": str(directory),
+    }
+
+
+def _run_without_hooks(git: Git, *args: str) -> str:
+    """Run one TaskPilot-owned Git command without invoking user hooks."""
+    with tempfile.TemporaryDirectory(prefix="taskpilot-no-hooks-") as temporary:
+        return git.run(*args, env=_hooks_env(Path(temporary)))
+
+
 class Git:
     """Small subprocess wrapper that never invokes a shell or prints remote URLs."""
 
@@ -566,10 +589,11 @@ class Git:
         return upstream[len(config.remote) + 1:]
 
     def push(self, config: Config) -> None:
-        """Push, then rebase and retry if another executor advanced the branch."""
+        """Push without running user hooks, then rebase and retry after contention."""
         upstream = self.require_upstream(config)
+        target = f"HEAD:refs/heads/{self.upstream_branch(config)}"
         try:
-            self.run("push", config.remote, f"HEAD:refs/heads/{self.upstream_branch(config)}")
+            _run_without_hooks(self, "push", config.remote, target)
             return
         except TaskPilotError:
             pass
@@ -579,10 +603,14 @@ class Git:
         if local == remote:
             return
         self.pull()
-        self.run("push", config.remote, f"HEAD:refs/heads/{self.upstream_branch(config)}")
+        _run_without_hooks(self, "push", config.remote, target)
 
     def branch(self) -> str:
         return self.run("symbolic-ref", "--short", "HEAD")
+
+    def common_dir(self) -> Path:
+        value = Path(self.run("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        return value.resolve()
 
     def publish_status(
         self, config: Config, text: str, message: str, base: str, *, allow_dirty: bool = False
@@ -611,7 +639,10 @@ class Git:
             Path(index_name).unlink(missing_ok=True)
         upstream = self.require_upstream(config)
         try:
-            self.run("push", config.remote, f"{commit}:refs/heads/{self.upstream_branch(config)}")
+            _run_without_hooks(
+                self, "push", config.remote,
+                f"{commit}:refs/heads/{self.upstream_branch(config)}",
+            )
         except TaskPilotError:
             self.run("fetch", config.remote)
             remote = self.run("rev-parse", upstream, check=False)
@@ -633,7 +664,9 @@ class Git:
                 return "stop" if line == STOP else "run"
         return "run"
 
-    def publish_signal(self, config: Config, signal: str) -> dict[str, Any]:
+    def publish_signal(
+        self, config: Config, signal: str, *, apply_local: bool = True
+    ) -> dict[str, Any]:
         """Publish an exact stop/resume trailer without touching the worktree."""
         if signal not in (STOP, RESUME):
             raise TaskPilotError("signal.invalid", "未知的 TaskPilot 控制信号")
@@ -641,11 +674,11 @@ class Git:
         upstream = self.require_upstream(config)
         branch = self.upstream_branch(config)
         clean = self.clean()
-        if clean:
+        if clean and apply_local:
             self.sync(config)
         else:
             self.run("fetch", config.remote)
-            if self.run("rev-parse", "HEAD") != self.run("rev-parse", upstream):
+            if apply_local and self.run("rev-parse", "HEAD") != self.run("rev-parse", upstream):
                 raise TaskPilotError(
                     "git.local_diverged", "工作区有改动且本地分支与远端不一致；请先完成或保存改动", 3
                 )
@@ -654,16 +687,16 @@ class Git:
         for _attempt in range(MAX_STATE_ATTEMPTS):
             base = self.run("rev-parse", upstream)
             if self.stop_signal(upstream) == desired:
-                if clean:
+                if clean and apply_local:
                     self.pull()
                 return {
                     "result": "unchanged", "signal": desired,
-                    "local_applied": str(clean).lower(),
+                    "local_applied": str(clean and apply_local).lower(),
                 }
             tree = self.run("rev-parse", f"{base}^{{tree}}")
             commit = self.run("commit-tree", tree, "-p", base, input_text=f"{message}\n\n{signal}\n")
             try:
-                self.run("push", config.remote, f"{commit}:refs/heads/{branch}")
+                _run_without_hooks(self, "push", config.remote, f"{commit}:refs/heads/{branch}")
             except TaskPilotError:
                 self.run("fetch", config.remote)
                 remote = self.run("rev-parse", upstream, check=False)
@@ -673,12 +706,12 @@ class Git:
                     continue
                 else:
                     raise
-            if clean:
+            if clean and apply_local:
                 self.pull()
             return {
                 "result": "stopped" if signal == STOP else "resumed",
                 "signal": desired, "commit": self.run("rev-parse", "--short", commit),
-                "local_applied": str(clean).lower(),
+                "local_applied": str(clean and apply_local).lower(),
             }
         raise TaskPilotError("signal.contended", "发布停止信号时远端持续更新，请重试", 4)
 
@@ -703,8 +736,8 @@ def repository(start: Path | None = None) -> Path:
 
 
 def state_dir(root: Path, git: Git) -> Path:
-    value = Path(git.run("rev-parse", "--git-path", "taskpilot"))
-    return value if value.is_absolute() else root / value
+    # Session state is shared by the primary checkout and all TaskPilot worktrees.
+    return git.common_dir() / "taskpilot"
 
 
 def _path_crosses_symlink(path: Path, boundary: Path) -> bool:
@@ -758,7 +791,84 @@ def save_session(directory: Path, session: dict[str, Any]) -> None:
     atomic_write(directory / "session.json", json.dumps(session, ensure_ascii=False, indent=2) + "\n")
 
 
+@dataclass(frozen=True)
+class Project:
+    """Resolve user input to the execution worktree without moving the user's checkout."""
+
+    repository: Path
+    root: Path
+    config: Config
+    git: Git
+    main_git: Git
+    directory: Path
+    session: dict[str, Any] | None
+
+    @property
+    def isolated(self) -> bool:
+        return self.root != self.repository
+
+
+def _session_workspace(directory: Path, session: dict[str, Any]) -> tuple[Path, Git, Git]:
+    repository_text = session.get("repository")
+    workspace_text = session.get("workspace")
+    branch = session.get("branch")
+    if not all(isinstance(value, str) and value for value in (repository_text, workspace_text, branch)):
+        raise TaskPilotError("session.invalid", "隔离会话缺少工作区记录，请人工检查", 3)
+    repository_root = Path(os.path.abspath(repository_text))
+    workspace = Path(os.path.abspath(workspace_text))
+    if not repository_root.is_absolute() or not workspace.is_absolute():
+        raise TaskPilotError("session.invalid", "隔离会话路径无效，请人工检查", 3)
+    if not workspace.is_relative_to(directory / "worktrees"):
+        raise TaskPilotError("session.invalid", "隔离工作区越界，拒绝访问", 3)
+    if not workspace.exists():
+        raise TaskPilotError("session.workspace_missing", "隔离工作区已丢失，请人工检查后清理会话", 3)
+    if _path_crosses_symlink(workspace, directory):
+        raise TaskPilotError("session.invalid", "隔离工作区包含符号链接，拒绝访问", 3)
+    try:
+        if repository(workspace) != workspace.resolve():
+            raise TaskPilotError("session.invalid", "隔离工作区不是有效仓库根", 3)
+    except TaskPilotError as exc:
+        raise TaskPilotError("session.workspace_missing", "隔离工作区无法访问，请人工检查", 3) from exc
+    main_git = Git(repository_root)
+    work_git = Git(workspace)
+    if main_git.common_dir() != work_git.common_dir() or work_git.branch() != branch:
+        raise TaskPilotError("session.invalid", "隔离工作区与会话仓库或分支不匹配", 3)
+    return repository_root, main_git, work_git
+
+
+def _project(args: argparse.Namespace, *, require_active: bool = False) -> Project:
+    location = repository(Path(args.repo).resolve() if args.repo else None)
+    location_git = Git(location)
+    directory = state_dir(location, location_git)
+    session: dict[str, Any] | None = None
+    if (directory / "session.json").exists():
+        session = load_session(directory, require_active=require_active)
+    if session is not None and session.get("isolation") == "worktree":
+        repository_root, main_git, work_git = _session_workspace(directory, session)
+        root = work_git.root
+    else:
+        repository_root, main_git, work_git = location, location_git, location_git
+        root = location
+    return Project(
+        repository_root, root, Config.load(root), work_git, main_git, directory, session
+    )
+
+
+def _workspace_result(project: Project, result: dict[str, Any]) -> dict[str, Any]:
+    result["isolation"] = "worktree" if project.isolated else "in-place"
+    if project.isolated:
+        result["workspace"] = str(project.root)
+    return result
+
+
 def hook_path(root: Path, git: Git) -> Path:
+    configured = git.run("config", "--worktree", "--get", "core.hooksPath", check=False).strip()
+    if not configured:
+        configured = git.run("config", "--get", "core.hooksPath", check=False).strip()
+    if configured:
+        value = Path(configured)
+        directory = value if value.is_absolute() else root / value
+        return directory / "post-commit"
     value = Path(git.run("rev-parse", "--git-path", "hooks/post-commit"))
     return value if value.is_absolute() else root / value
 
@@ -810,19 +920,16 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
     """Remove only inactive, TaskPilot-managed Git runtime files."""
     root = repository(Path(args.repo).resolve() if args.repo else None)
     git = Git(root)
-    git_dir = Path(git.run("rev-parse", "--absolute-git-dir"))
-    common_dir = Path(git.run("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    common_dir = git.common_dir()
     directory = state_dir(root, git)
-    hook = hook_path(root, git)
     lock = directory / "runner.lock"
     managed = [directory / name for name in ("hook.sha256", "runner.lock", "session.json")]
     temporary = sorted(directory.glob("state-index-*")) if directory.is_dir() else []
-    if (
-        _path_crosses_symlink(directory, git_dir)
-        or _path_crosses_symlink(hook, common_dir)
-        or any(path.is_symlink() for path in [*managed, *temporary])
+    if _path_crosses_symlink(directory, common_dir) or any(
+        path.is_symlink() for path in [*managed, *temporary]
     ):
         return {"result": "preserved", "reason": "runtime.symlink"}
+    session: dict[str, Any] | None = None
     if lock.exists() or (directory / "session.json").exists():
         try:
             session = load_session(directory, require_active=False)
@@ -830,14 +937,43 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
             return {"result": "preserved", "reason": "session.unknown"}
         if session["active"]:
             return {"result": "preserved", "reason": "session.active"}
-    if hook.exists():
-        if not managed_hook_matches(hook, directory):
-            return {"result": "preserved", "reason": "hook.modified"}
+    work_root, work_git, main_git = root, git, git
+    if session is not None and session.get("isolation") == "worktree":
+        try:
+            _, main_git, work_git = _session_workspace(directory, session)
+        except TaskPilotError:
+            return {"result": "preserved", "reason": "session.unknown"}
+        work_root = work_git.root
+        if not work_git.clean():
+            return {"result": "preserved", "reason": "worktree.dirty"}
+        ahead, behind = map(
+            int, work_git.run(
+                "rev-list", "--left-right", "--count", f"HEAD...{session['upstream']}"
+            ).split()
+        )
+        if ahead or behind:
+            return {"result": "preserved", "reason": "worktree.unpublished"}
+        if Path.cwd().is_relative_to(work_root):
+            os.chdir(Path(session["repository"]))
+    hook = hook_path(work_root, work_git)
+    hook_boundary = directory if work_root != root else common_dir
+    if _path_crosses_symlink(hook, hook_boundary):
+        return {"result": "preserved", "reason": "runtime.symlink"}
+    if hook.exists() and not managed_hook_matches(hook, directory):
+        return {"result": "preserved", "reason": "hook.modified"}
     if args.dry_run:
         return {"result": "dry-run"}
     removed = False
     if hook.exists():
         hook.unlink()
+        removed = True
+    if session is not None and session.get("isolation") == "worktree":
+        main_git.run("worktree", "remove", str(work_root))
+        branch = session["branch"]
+        main_git.run("branch", "-d", branch, check=False)
+        _remove_empty_state_dir(hook.parent)
+        _remove_empty_state_dir(directory / "hooks")
+        _remove_empty_state_dir(directory / "worktrees")
         removed = True
     for path in [*managed, *temporary]:
         if path.is_file():
@@ -891,9 +1027,6 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
                 "本地分支有尚未推送的提交；请先明确处理，再自动初始化",
                 3,
             )
-        hook = hook_path(root, git)
-        if hook.exists() or hook.is_symlink():
-            raise TaskPilotError("hook.exists", "已存在 post-commit Hook，拒绝自动初始化", 3)
     tasks = _inside(root, args.tasks, "tasks")
     status = _inside(root, args.status, "status")
     sidecar = tasks.parent.relative_to(root)
@@ -933,7 +1066,11 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
         relative = [git.pathspec(path) for path in targets]
         try:
             git.run("add", "--", *relative)
-            git.run("commit", "--only", "-m", "chore: 初始化 Agent任务精灵", "--", *relative)
+            with tempfile.TemporaryDirectory(prefix="taskpilot-init-hooks-") as temporary:
+                git.run(
+                    "commit", "--only", "-m", "chore: 初始化 Agent任务精灵", "--", *relative,
+                    env=_hooks_env(Path(temporary)),
+                )
         except TaskPilotError as exc:
             for path, content in zip(targets, [config_text, *contents], strict=True):
                 try:
@@ -992,28 +1129,96 @@ def _idle_result(tasks: list[Task], rows: list[Status], **extra: Any) -> dict[st
 
 
 def status_project(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
+    project = _project(args)
+    config = project.config
+    git = project.git
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
     counts = _queue_counts(tasks, rows)
     current = next((row.task_id for row in rows if row.state == "进行中"), "-")
     branch = git.run("symbolic-ref", "--short", "HEAD", check=False) or "detached"
-    return {
+    upstream = git.run(
+        "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
+    )
+    stop_ref = (
+        upstream if not project.isolated and config.isolation == "worktree" and upstream else "HEAD"
+    )
+    return _workspace_result(project, {
         "result": "status",
-        "tasks": str(config.tasks.relative_to(root)).replace(os.sep, "/"),
-        "status_file": str(config.status.relative_to(root)).replace(os.sep, "/"),
+        "tasks": config.tasks.relative_to(project.root).as_posix(),
+        "status_file": config.status.relative_to(project.root).as_posix(),
         "remote": config.remote,
         "idle_minutes": config.idle_minutes,
         "poll_seconds": config.poll_seconds,
         "branch": branch,
         "clean": str(git.clean()).lower(),
-        "stopped": str(git.stop_signal() == "stop").lower(),
+        "user_worktree_clean": str(project.main_git.clean()).lower(),
+        "stopped": str(git.stop_signal(stop_ref) == "stop").lower(),
         "current": current,
         "total": len(tasks),
         **counts,
-    }
+    })
+
+
+def _create_isolated_session(
+    root: Path, config: Config, git: Git, directory: Path, executor: str,
+    routing: RoutingConfig,
+) -> dict[str, Any]:
+    """Create a private branch from the fetched remote, never from the user's HEAD."""
+    upstream = git.require_upstream(config)
+    git.run("fetch", config.remote)
+    managed = _managed_paths(config, git)
+    diverged = git.run(
+        "diff", "--name-only", upstream, "HEAD", "--",
+        *(git.pathspec(path) for path in managed),
+    )
+    if diverged:
+        raise TaskPilotError(
+            "worktree.managed_diverged",
+            "主工作区的 TaskPilot 托管文件与远端不同；请先提交推送，再启用隔离模式",
+            3,
+        )
+    token = uuid.uuid4().hex
+    branch = f"taskpilot/{token[:16]}"
+    workspace = directory / "worktrees" / token
+    hooks = directory / "hooks" / token
+    if _path_crosses_symlink(directory, git.common_dir()):
+        raise TaskPilotError("worktree.runtime_symlink", "TaskPilot 运行目录包含符号链接，拒绝创建", 3)
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    hooks.mkdir(parents=True, exist_ok=True)
+    git.run(
+        "-c", f"core.hooksPath={hooks.as_posix()}",
+        "worktree", "add", "-b", branch, str(workspace), upstream,
+    )
+    work_git = Git(workspace)
+    hook_installed = False
+    try:
+        work_git.run("branch", "--set-upstream-to", upstream, branch)
+        # Per-worktree configuration leaves the primary worktree's hooks untouched.
+        # Enabling the standard extension only adds an optional config.worktree file.
+        git.run("config", "extensions.worktreeConfig", "true")
+        work_git.run("config", "--worktree", "core.hooksPath", hooks.as_posix())
+        work_config = Config.load(workspace)
+        _require_trackable(work_config, work_git)
+        _require_managed_clean(work_config, work_git)
+        install_hook(workspace, work_git, Path(__file__).resolve(), directory)
+        hook_installed = True
+        return {
+            "version": 2, "active": True, "isolation": "worktree",
+            "repository": str(root), "workspace": str(workspace), "branch": branch,
+            "upstream": upstream, "executor": executor, "claims": {},
+            "profile": routing.profile.name, "profile_digest": routing.profile_digest,
+        }
+    except Exception:
+        if hook_installed:
+            path = hook_path(workspace, work_git)
+            if managed_hook_matches(path, directory):
+                path.unlink(missing_ok=True)
+            (directory / "hook.sha256").unlink(missing_ok=True)
+        git.run("worktree", "remove", str(workspace), check=False)
+        if not workspace.exists():
+            git.run("branch", "-D", branch, check=False)
+        raise
 
 
 def activate(args: argparse.Namespace) -> dict[str, Any]:
@@ -1023,25 +1228,33 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
-    git.sync(config, allow_dirty=True)
-    routing = _load_routing(config, parse_tasks(config.tasks))
     directory = state_dir(root, git)
     directory.mkdir(parents=True, exist_ok=True)
     lock = directory / "runner.lock"
     if lock.exists():
         try:
-            session = load_session(directory)
+            project = _project(args, require_active=True)
         except TaskPilotError as exc:
             raise TaskPilotError("session.locked", "已有锁但会话不可恢复，请人工检查", 4) from exc
+        session = project.session
+        assert session is not None
+        project.git.require_ready(allow_dirty=True)
+        _require_trackable(project.config, project.git)
+        _require_managed_clean(project.config, project.git)
+        project.git.sync(project.config, allow_dirty=True)
+        project = _project(args, require_active=True)
+        session = project.session
+        assert session is not None
         if session.get("profile") is not None:
+            routing = _load_routing(project.config, parse_tasks(project.config.tasks))
             if (
                 session.get("profile") != routing.profile.name
                 or session.get("profile_digest") != routing.profile_digest
             ):
                 raise TaskPilotError("profile.changed", "执行档案已变化，请停用后重新激活", 3)
-        elif config.agents.exists() or config.routing.exists():
+        elif project.config.agents.exists() or project.config.routing.exists():
             raise TaskPilotError("profile.changed", "旧会话缺少执行档案，请停用后重新激活", 3)
-        path = hook_path(root, git)
+        path = hook_path(project.root, project.git)
         script = Path(__file__).resolve()
         if path.exists() or path.is_symlink():
             if not managed_hook_matches(path, directory):
@@ -1053,8 +1266,10 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
                     directory / "hook.sha256", hashlib.sha256(text.encode()).hexdigest() + "\n"
                 )
         else:
-            install_hook(root, git, script, directory)
-        return {"result": "active", "branch": git.branch(), "resumed": "true"}
+            install_hook(project.root, project.git, script, directory)
+        return _workspace_result(project, {
+            "result": "active", "branch": project.git.branch(), "resumed": "true",
+        })
     executor = executor_id()
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -1064,27 +1279,37 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(executor)
-        install_hook(root, git, Path(__file__).resolve(), directory)
-        hook_installed = True
-        save_session(directory, {
-            "active": True, "executor": executor, "claims": {},
-            "profile": routing.profile.name, "profile_digest": routing.profile_digest,
-        })
+        if config.isolation == "worktree":
+            routing = _load_routing(config, parse_tasks(config.tasks))
+            session = _create_isolated_session(root, config, git, directory, executor, routing)
+            save_session(directory, session)
+            project = _project(args, require_active=True)
+        else:
+            git.sync(config, allow_dirty=True)
+            routing = _load_routing(config, parse_tasks(config.tasks))
+            install_hook(root, git, Path(__file__).resolve(), directory)
+            hook_installed = True
+            save_session(directory, {
+                "version": 2, "active": True, "isolation": "in-place",
+                "executor": executor, "claims": {},
+                "profile": routing.profile.name, "profile_digest": routing.profile_digest,
+            })
+            project = _project(args, require_active=True)
     except Exception:
         lock.unlink(missing_ok=True)
         if hook_installed:
             hook_path(root, git).unlink(missing_ok=True)
             (directory / "hook.sha256").unlink(missing_ok=True)
         raise
-    return {"result": "active", "branch": git.branch()}
+    return _workspace_result(project, {"result": "active", "branch": project.git.branch()})
 
 
 def deactivate(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    directory = state_dir(root, git)
-    require_session(directory)
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    directory = project.directory
+    session = require_session(directory)
     rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
     if any(row.state == "进行中" for row in rows):
         raise TaskPilotError("task.in_progress", "仍有执行中任务，不能停用")
@@ -1106,7 +1331,25 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
         )
         if commit is None:
             raise TaskPilotError("task.contended", "撤回登记时远端持续更新，请重试", 4)
-    remove_hook(root, git, directory)
+    if project.isolated:
+        if not git.clean():
+            raise TaskPilotError("worktree.dirty", "隔离工作区仍有未提交改动，保留会话与现场", 3)
+        ahead, behind = map(
+            int, git.run("rev-list", "--left-right", "--count", f"HEAD...{session['upstream']}").split()
+        )
+        if ahead or behind:
+            raise TaskPilotError("worktree.unpublished", "隔离工作区仍有未同步提交，保留会话与现场", 3)
+        if Path.cwd().is_relative_to(project.root):
+            os.chdir(project.repository)
+    remove_hook(project.root, git, directory)
+    branch = git.branch()
+    if project.isolated:
+        private_hook = hook_path(project.root, git)
+        project.main_git.run("worktree", "remove", str(project.root))
+        project.main_git.run("branch", "-d", branch, check=False)
+        _remove_empty_state_dir(private_hook.parent)
+        _remove_empty_state_dir(directory / "hooks")
+        _remove_empty_state_dir(directory / "worktrees")
     (directory / "runner.lock").unlink(missing_ok=True)
     (directory / "session.json").unlink(missing_ok=True)
     _remove_empty_state_dir(directory)
@@ -1114,13 +1357,15 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def stop_project(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    return Git(root).publish_signal(Config.load(root), STOP)
+    project = _project(args)
+    apply_local = project.isolated or project.config.isolation == "in-place"
+    return project.git.publish_signal(project.config, STOP, apply_local=apply_local)
 
 
 def resume_project(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    return Git(root).publish_signal(Config.load(root), RESUME)
+    project = _project(args)
+    apply_local = project.isolated or project.config.isolation == "in-place"
+    return project.git.publish_signal(project.config, RESUME, apply_local=apply_local)
 
 
 def _cas_status(
@@ -1241,10 +1486,10 @@ def _claim_task(
 
 
 def claim(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    directory = state_dir(root, git)
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    directory = project.directory
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
@@ -1266,10 +1511,10 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
         if record.get("digest") != task.digest:
             raise TaskPilotError("task.changed", "任务描述已被修改，拒绝继续执行")
         _validate_claim_route(record, _route_for(routing, task.task_id))
-        return {
+        return _workspace_result(project, {
             "result": "claimed", "task": task.task_id,
             "description": task.description, "resumed": "true",
-        }
+        })
     if git.stop_signal() == "stop":
         return {"result": "stopped"}
     pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
@@ -1293,14 +1538,16 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     )
     if final.digest != task.digest:
         raise TaskPilotError("task.changed", "远端认领散列码不匹配", 4)
-    return {"result": "claimed", "task": task.task_id, "description": task.description}
+    return _workspace_result(project, {
+        "result": "claimed", "task": task.task_id, "description": task.description,
+    })
 
 
 def complete(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    directory = state_dir(root, git)
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    directory = project.directory
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
@@ -1358,10 +1605,10 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def fail(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    directory = state_dir(root, git)
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    directory = project.directory
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
@@ -1397,10 +1644,10 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def release(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    directory = state_dir(root, git)
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    directory = project.directory
     session = require_session(directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
@@ -1432,10 +1679,10 @@ def release(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def retry(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    require_session(state_dir(root, git))
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    require_session(project.directory)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
@@ -1463,10 +1710,10 @@ def retry(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
-    root = repository(Path(args.repo).resolve() if args.repo else None)
-    config = Config.load(root)
-    git = Git(root)
-    directory = state_dir(root, git)
+    project = _project(args, require_active=True)
+    config = project.config
+    git = project.git
+    directory = project.directory
     session = require_session(directory)
     upstream = git.require_upstream(config)
     minutes = args.minutes if args.minutes is not None else config.idle_minutes

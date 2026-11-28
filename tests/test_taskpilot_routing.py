@@ -95,6 +95,13 @@ def queue(tmp_path: Path) -> Path:
     git(seed, "config", "user.name", "TaskPilot Test")
     git(seed, "config", "user.email", "taskpilot@example.invalid")
     core.init_project(args(seed, "init"))
+    config_path = seed / core.DEFAULT_CONFIG
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            'isolation = "worktree"', 'isolation = "in-place"'
+        ),
+        encoding="utf-8",
+    )
     (seed / "taskpilot/tasks.md").write_text(
         "# tasks\nTASK-0001 | 后端任务\nTASK-0002 | 前端任务\nTASK-0003 | 通用任务\n",
         encoding="utf-8",

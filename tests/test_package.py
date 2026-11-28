@@ -101,6 +101,8 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
         assert "MIGRATION.en.md" not in names
         assert "GUIDE.md" in names
         assert "GUIDE.en.md" in names
+        assert "DESIGN.md" in names
+        assert "DESIGN.en.md" in names
         assert "LICENSE" in names
         assert ".taskpilot.toml" not in names
         assert not any(name.startswith("taskpilot/") for name in names)

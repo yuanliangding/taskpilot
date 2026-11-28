@@ -7,12 +7,14 @@ status = "taskpilot/status.md"
 
 [git]
 remote = "origin"
+# worktree isolates TaskPilot in a private linked worktree; in-place keeps legacy behavior.
+isolation = "worktree"
 
 [loop]
 idle_minutes = 10
 poll_seconds = 60
 
 [policy]
-# Only TaskPilot-managed files must be clean; unrelated worktree changes are preserved.
+# The user's checkout is never changed in worktree mode. Managed files must be clean.
 require_clean_worktree = true
 require_task_commit = true
