@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_NAME = "taskpilot"
-PLUGIN_VERSION = "0.4.0"
+PLUGIN_VERSION = "0.5.0"
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".DS_Store"}
 INSTALL_IGNORE_NAMES = RUNTIME_NAMES | {".git", ".github", "tests", "dist", "build"}

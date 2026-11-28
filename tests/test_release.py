@@ -7,6 +7,7 @@ import importlib.util
 import json
 import sys
 import zipfile
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,85 @@ def write_metadata(root: Path, version: str = VERSION) -> None:
         f"# Changelog\n\n## [Unreleased]\n\n## [{version}] - 2026-11-28\n\n### Added\n\n- release\n",
         encoding="utf-8",
     )
+
+
+def write_versioned_project(root: Path, version: str = "1.2.3") -> None:
+    files = {
+        ".qoder-plugin/plugin.json": '{\n  "name": "taskpilot",\n  "version": "' + version + '"\n}\n',
+        ".cursor-plugin/plugin.json": '{\n  "name": "taskpilot",\n  "version": "' + version + '"\n}\n',
+        "scripts/_plugin_common.py": f'PLUGIN_VERSION = "{version}"\n',
+        "install.sh": f'INSTALLER_VERSION="{version}"\n',
+        "GUIDE.md": f"curl --ref v{version}\n",
+        "GUIDE.en.md": f"curl --ref v{version}\n",
+        "tests/test_versions.py": f'EXPECTED = "{version}"\n',
+        "CHANGELOG.md": (
+            "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- automatic bump\n\n"
+            f"## [{version}] - 2026-11-01\n\n### Added\n\n- previous\n"
+        ),
+    }
+    for relative, content in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.replace("\n", "\r\n").encode("utf-8"))
+
+
+@pytest.mark.parametrize(
+    ("part", "expected"),
+    [("patch", "1.2.4"), ("minor", "1.3.0"), ("major", "2.0.0")],
+)
+def test_bump_version(part: str, expected: str) -> None:
+    assert release.bump_version("1.2.3", part) == expected
+
+
+def test_bump_version_rejects_invalid_part() -> None:
+    with pytest.raises(release.ReleaseError, match="不支持"):
+        release.bump_version("1.2.3", "invalid")
+
+
+def test_prepare_version_bump_updates_all_managed_files(tmp_path: Path) -> None:
+    write_versioned_project(tmp_path)
+
+    version, snapshots = release.prepare_version_bump(tmp_path, "minor", date(2026, 11, 28))
+
+    assert version == "1.3.0"
+    assert release.manifest_version(tmp_path) == "1.3.0"
+    assert json.loads((tmp_path / ".cursor-plugin/plugin.json").read_text(encoding="utf-8"))["version"] == "1.3.0"
+    assert 'PLUGIN_VERSION = "1.3.0"' in (tmp_path / "scripts/_plugin_common.py").read_text(encoding="utf-8")
+    assert 'INSTALLER_VERSION="1.3.0"' in (tmp_path / "install.sh").read_text(encoding="utf-8")
+    assert "--ref v1.3.0" in (tmp_path / "GUIDE.md").read_text(encoding="utf-8")
+    assert "--ref v1.3.0" in (tmp_path / "GUIDE.en.md").read_text(encoding="utf-8")
+    assert 'EXPECTED = "1.3.0"' in (tmp_path / "tests/test_versions.py").read_text(encoding="utf-8")
+    changelog = (tmp_path / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [Unreleased]\n\n## [1.3.0] - 2026-11-28" in changelog
+    assert "- automatic bump" in changelog
+    assert "## [1.2.3] - 2026-11-01" in changelog
+    assert b"\n" not in (tmp_path / "GUIDE.md").read_bytes().replace(b"\r\n", b"")
+
+    release.restore_files(snapshots)
+    assert release.manifest_version(tmp_path) == "1.2.3"
+
+
+def test_prepare_version_bump_rolls_back_partial_updates(tmp_path: Path) -> None:
+    write_versioned_project(tmp_path)
+    (tmp_path / "GUIDE.en.md").write_text("missing version example\n", encoding="utf-8")
+    before = {path: path.read_bytes() for path in release.managed_version_files(tmp_path)}
+
+    with pytest.raises(release.ReleaseError, match="定位唯一版本号"):
+        release.prepare_version_bump(tmp_path, "patch", date(2026, 11, 28))
+
+    assert {path: path.read_bytes() for path in before} == before
+
+
+def test_prepare_version_bump_rejects_empty_unreleased(tmp_path: Path) -> None:
+    write_versioned_project(tmp_path)
+    path = tmp_path / "CHANGELOG.md"
+    path.write_text("# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-11-01\n", encoding="utf-8")
+    before = {item: item.read_bytes() for item in release.managed_version_files(tmp_path)}
+
+    with pytest.raises(release.ReleaseError, match="没有可发布内容"):
+        release.prepare_version_bump(tmp_path, "patch", date(2026, 11, 28))
+
+    assert {item: item.read_bytes() for item in before} == before
 
 
 def write_archive(path: Path, manifest: str, version: str = VERSION) -> None:
