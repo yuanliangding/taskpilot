@@ -193,6 +193,34 @@ Plugin "taskpilot" is valid and ready to install.
 - `init --commit` 和任务推送需要目标 Git 仓库配置有效的 `origin`；未初始化项目单独执行 `status` 时只返回缺少配置，不自动修改项目。
 - 所有测试均在临时仓库或临时 HOME 中完成，报告与证据不包含真实用户路径、账号、密码、Token 或客户数据。
 
-## 5. 自测结论
+## 5. 截图与原始日志附件
+
+证据归档目录：[docs/release/v0.5.0/](docs/release/v0.5.0/)。该目录纳入 Git 管理，但不会进入插件 ZIP。
+
+### 截图清单
+
+| 文件 | 用途 | 状态 |
+| --- | --- | --- |
+| `screenshots/01-plugin-validation.png` | Qoder 插件校验成功输出 | 待补充 |
+| `screenshots/02-plugin-installed.png` | 插件列表显示 v0.5.0、Skill 和命令 | 待补充 |
+| `screenshots/03-skill-status-uninitialized.png` | `/taskpilot status` 未初始化只读行为 | 待补充 |
+| `screenshots/04-task-execution-result.png` | 启动、领取并完成任务的端到端结果 | 待补充 |
+| `screenshots/05-worktree-safety.png` | 脏 worktree 或未推送提交保护 | 可选 |
+| `screenshots/06-stop-resume.png` | `stop` / `resume` 状态变化 | 可选 |
+
+### 原始日志清单
+
+| 文件 | 用途 | 状态 |
+| --- | --- | --- |
+| `logs/01-package-validation.txt` | ZIP 结构、版本、大小和 SHA-256 | 待补充 |
+| `logs/02-plugin-install-list-uninstall.txt` | Qoder 安装、列表和卸载输出 | 待补充 |
+| `logs/03-pytest.txt` | 完整回归测试输出 | 待补充 |
+| `logs/04-static-checks.txt` | Ruff、Pyright 和插件校验输出 | 待补充 |
+| `logs/05-skill-status.txt` | Skill 状态对话或核心命令输出 | 待补充 |
+| `logs/06-worktree-safety.txt` | worktree 安全保护输出 | 可选 |
+
+截图和日志补充后，应在脱敏检查通过时提交到 Git；如需上传自测报告，再将关键截图嵌入报告或随审核材料提交。
+
+## 6. 自测结论
 
 本次 v0.5.0 发布包通过结构校验、Qoder 插件校验、隔离安装/卸载、Skill 触发、未初始化只读行为、完整回归测试、静态检查和异常安全测试。未发现阻断上架的问题。
