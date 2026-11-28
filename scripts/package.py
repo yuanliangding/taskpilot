@@ -30,6 +30,7 @@ EXCLUDED_NAMES = {
     "tests",
 }
 FORBIDDEN_SUFFIXES = {".key", ".pem", ".pyc", ".pyo"}
+EXCLUDED_FILES = {Path("scripts/release.py")}
 QODER_MANIFEST = Path(".qoder-plugin/plugin.json")
 CURSOR_MANIFEST = Path(".cursor-plugin/plugin.json")
 MAX_QODER_ZIP_BYTES = 20 * 1024 * 1024
@@ -56,7 +57,14 @@ def plugin_version() -> str:
     match = re.search(r'^PLUGIN_VERSION = "([^"]+)"$', common, re.MULTILINE)
     if match is None:
         raise PackageError("无法从 scripts/_plugin_common.py 读取 PLUGIN_VERSION")
-    versions = {str(qoder.get("version", "")), str(cursor.get("version", "")), match.group(1)}
+    installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+    installer_match = re.search(r'^INSTALLER_VERSION="([^"]+)"$', installer, re.MULTILINE)
+    if installer_match is None:
+        raise PackageError("无法从 install.sh 读取 INSTALLER_VERSION")
+    versions = {
+        str(qoder.get("version", "")), str(cursor.get("version", "")),
+        match.group(1), installer_match.group(1),
+    }
     if len(versions) != 1 or "" in versions:
         raise PackageError(f"版本号不一致：{sorted(versions)}")
     version = versions.pop()
@@ -88,7 +96,7 @@ def collect_files(kind: str) -> list[Path]:
         candidates = path.rglob("*") if path.is_dir() else [path]
         for candidate in candidates:
             relative = candidate.relative_to(ROOT)
-            if excluded(relative):
+            if relative in EXCLUDED_FILES or excluded(relative):
                 continue
             if candidate.is_symlink():
                 raise PackageError(f"发布包包含符号链接：{relative}")

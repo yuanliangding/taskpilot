@@ -73,7 +73,7 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --host cursor
 
 # Pin a version
-curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --ref v0.3.0
+curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --ref v0.4.0
 
 # Preview only; do not modify the host
 curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash -s -- --dry-run

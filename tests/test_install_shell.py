@@ -13,6 +13,28 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "install.sh"
+PLUGIN_VERSION = json.loads((ROOT / ".qoder-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+
+
+def bash_executable() -> str:
+    if os.name == "nt":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(variable)
+            if base:
+                candidates = [Path(base) / "Git/bin/bash.exe"]
+                if variable == "LOCALAPPDATA":
+                    candidates.append(Path(base) / "Programs/Git/bin/bash.exe")
+                for candidate in candidates:
+                    if candidate.is_file():
+                        return str(candidate)
+    return shutil.which("bash") or "bash"
+
+
+def bash_path(path: Path) -> str:
+    resolved = path.resolve()
+    if os.name != "nt" or not resolved.drive:
+        return resolved.as_posix()
+    return f"/{resolved.drive[0].lower()}{resolved.as_posix()[2:]}"
 
 
 def copy_source(tmp_path: Path) -> Path:
@@ -32,11 +54,11 @@ def copy_source(tmp_path: Path) -> Path:
     return source
 
 
-def fake_qoder(directory: Path, state: Path, log: Path, version: str = "0.3.0") -> None:
+def fake_qoder(directory: Path, state: Path, log: Path, version: str = PLUGIN_VERSION) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     cli = directory / "qoder-cn"
     cli.write_text(
-        f"#!{sys.executable}\n"
+        f"#!{bash_path(Path(sys.executable))}\n"
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "args = sys.argv[1:]\n"
@@ -50,20 +72,24 @@ def fake_qoder(directory: Path, state: Path, log: Path, version: str = "0.3.0") 
         "    current = scopes()\n"
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
-        "    version_file.write_text('0.3.0')\n"
+        f"    version_file.write_text({PLUGIN_VERSION!r})\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
         "    state.write_text(json.dumps([item for item in scopes() if item != scope]))\n"
         "    version_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
-        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.3.0')\n"
+        f"    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', {PLUGIN_VERSION!r})\n"
         "    print(json.dumps([{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': 'taskpilot@local'} for scope in scopes()]))\n",
         encoding="utf-8",
     )
     cli.chmod(0o755)
+    if os.name == "nt":
+        (directory / "qoder-cn.cmd").write_text(
+            f'@"{sys.executable}" "%~dp0qoder-cn" %*\n', encoding="utf-8"
+        )
     state.write_text(json.dumps([]), encoding="utf-8")
     log.write_text("", encoding="utf-8")
-    if version != "0.3.0":
+    if version != PLUGIN_VERSION:
         Path(str(state) + ".version").write_text(version, encoding="utf-8")
 
 
@@ -79,25 +105,29 @@ def run_installer(
 ) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
-        "HOME": str(home),
+        "HOME": bash_path(home),
         "USERPROFILE": str(home),
-        "TMPDIR": str(tmp_path / "tmp"),
-        "TASKPILOT_REPO_URL": str(source),
+        "TMPDIR": bash_path(tmp_path / "tmp"),
+        "TASKPILOT_REPO_URL": bash_path(source),
         "TASKPILOT_REF": "main",
+        "PYTHONIOENCODING": "utf-8",
     }
     if path is not None:
-        env["PATH"] = str(path) + os.pathsep + env.get("PATH", "")
+        env["PATH"] = (
+            str(path) + os.pathsep + str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+        )
     if qoder_state is not None:
         env["FAKE_QODER_STATE"] = str(qoder_state)
     if qoder_log is not None:
         env["FAKE_QODER_LOG"] = str(qoder_log)
     return subprocess.run(
-        ["bash", str(INSTALLER), "--repo", str(repo), *extra],
+        [bash_executable(), bash_path(INSTALLER), "--repo", bash_path(repo), *extra],
         cwd=repo,
         env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="replace",
         check=False,
     )
 
@@ -114,13 +144,23 @@ def installer_env(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
 
 
 def test_help_and_version() -> None:
-    help_result = subprocess.run(["bash", str(INSTALLER), "--help"], capture_output=True, text=True)
-    version_result = subprocess.run(["bash", str(INSTALLER), "--version"], capture_output=True, text=True)
+    help_result = subprocess.run(
+        [bash_executable(), bash_path(INSTALLER), "--help"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    version_result = subprocess.run(
+        [bash_executable(), bash_path(INSTALLER), "--version"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
     assert help_result.returncode == 0 and "--host" in help_result.stdout
     assert "default: project" in help_result.stdout
     assert "user is global" in help_result.stdout
     assert "--uninstall" in help_result.stdout
-    assert version_result.returncode == 0 and "taskpilot-installer" in version_result.stdout
+    assert version_result.returncode == 0 and f"taskpilot-installer {PLUGIN_VERSION}" in version_result.stdout
 
 
 def test_qoder_auto_install_is_idempotent(installer_env) -> None:

@@ -18,6 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT
+PLUGIN_VERSION = json.loads((ROOT / ".qoder-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
 
 
 def copy_plugin(tmp_path: Path) -> Path:
@@ -32,7 +33,12 @@ def copy_plugin(tmp_path: Path) -> Path:
 
 
 def run(plugin: Path, script: str, home: Path, repo: Path, *extra: str, path: Path | None = None) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "PYTHONIOENCODING": "utf-8",
+    }
     if path is not None:
         env["PATH"] = str(path) + os.pathsep + env.get("PATH", "")
     return subprocess.run(
@@ -62,7 +68,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    current = scopes()\n"
         "    if scope not in current: current.append(scope)\n"
         "    state.write_text(json.dumps(current))\n"
-        "    version_file.write_text('0.3.0')\n"
+        f"    version_file.write_text({PLUGIN_VERSION!r})\n"
         "    project_file.write_text(os.getcwd())\n"
         "if args[:2] == ['plugin', 'uninstall']:\n"
         "    scope = args[args.index('--scope') + 1]\n"
@@ -70,7 +76,7 @@ def fake_qoder(tmp_path: Path) -> Path:
         "    version_file.unlink(missing_ok=True)\n"
         "    project_file.unlink(missing_ok=True)\n"
         "if args[:2] == ['plugin', 'list']:\n"
-        "    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', '0.3.0')\n"
+        f"    version = version_file.read_text() if version_file.exists() else os.environ.get('FAKE_QODER_VERSION', {PLUGIN_VERSION!r})\n"
         "    source = os.environ.get('FAKE_QODER_SOURCE', 'taskpilot@local')\n"
         "    entries = [{'name': 'taskpilot', 'scope': scope, 'version': version, 'source': source} for scope in scopes()]\n"
         "    project = project_file.read_text() if project_file.exists() else os.environ.get('FAKE_QODER_PROJECT_PATH')\n"
@@ -80,6 +86,10 @@ def fake_qoder(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     cli.chmod(0o755)
+    if os.name == "nt":
+        (directory / "qoder-cn.cmd").write_text(
+            f'@"{sys.executable}" "%~dp0qoder-cn" %*\n', encoding="utf-8"
+        )
     return directory
 
 
@@ -308,7 +318,7 @@ class TestCursor:
         )
         assert result.returncode == 0, result.stderr
         assert 'result="installed"' in result.stdout
-        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == "0.3.0"
+        assert json.loads(receipt_file.read_text(encoding="utf-8"))["version"] == PLUGIN_VERSION
 
     def test_upgrade_refuses_modified_install(self, install_env) -> None:
         plugin, home, repo, _ = install_env
@@ -482,10 +492,24 @@ class TestPackaging:
             assert (SOURCE / manifest["skills"]).is_dir()
             assert (SOURCE / manifest["commands"]).is_dir()
 
+    @pytest.mark.parametrize("relative", [".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"])
+    def test_installer_rejects_manifest_version_mismatch(self, install_env, relative: str) -> None:
+        plugin, home, repo, _ = install_env
+        manifest_path = plugin / relative
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["version"] = "9.9.9"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        result = run(plugin, "install.py", home, repo, "--host", "cursor", "--scope", "local", "--dry-run")
+
+        assert result.returncode == 2
+        assert "版本必须为" in result.stderr
+        assert not (home / ".cursor").exists()
+
     def test_manifests_declare_release_metadata(self) -> None:
         for relative in (".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json"):
             manifest = json.loads((SOURCE / relative).read_text(encoding="utf-8"))
-            assert manifest["version"] == "0.3.0"
+            assert manifest["version"] == PLUGIN_VERSION
             assert manifest["displayName"] == "TaskPilot Agent任务精灵"
             assert manifest["license"] == "MIT"
             assert manifest["homepage"].startswith("https://")

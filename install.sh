@@ -2,7 +2,7 @@
 # Install TaskPilot into Qoder or Cursor from a public Git repository.
 set -euo pipefail
 
-INSTALLER_VERSION="0.3.0"
+INSTALLER_VERSION="0.4.0"
 REPO_URL="${TASKPILOT_REPO_URL:-https://gitee.com/yuanliangding/taskpilot.git}"
 DEFAULT_REF="${TASKPILOT_REF:-main}"
 
@@ -111,13 +111,18 @@ esac
 [[ -n "$REPO_URL" && "$REPO_URL" != -* ]] || fail "invalid repository URL"
 [[ "$UPGRADE" -eq 0 || "$UNINSTALL" -eq 0 ]] || fail "--upgrade and --uninstall cannot be used together"
 
-for dependency in curl git python3; do
+PYTHON=""
+for candidate in python3 python; do
+  if has_command "$candidate" && "$candidate" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
+    PYTHON="$candidate"
+    break
+  fi
+done
+[[ -n "$PYTHON" ]] || fail "Python 3.11 or higher is required"
+
+for dependency in curl git; do
   has_command "$dependency" || fail "missing dependency: $dependency"
 done
-
-if ! python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
-  fail "Python 3.11 or higher is required"
-fi
 
 if [[ "$HOST" == "auto" ]]; then
   if has_command qoder-cn || has_command qoder || has_command qodercli; then
@@ -165,7 +170,7 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   if [[ "$DRY_RUN" -eq 1 ]]; then
     UNINSTALL_ARGS+=(--dry-run)
   fi
-  python3 "$CLONE_DIR/scripts/uninstall.py" "${UNINSTALL_ARGS[@]}"
+  "$PYTHON" "$CLONE_DIR/scripts/uninstall.py" "${UNINSTALL_ARGS[@]}"
   if [[ "$DRY_RUN" -eq 1 ]]; then
     printf 'Dry run complete; no host files were changed.\n'
   else
@@ -182,7 +187,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   INSTALL_ARGS+=(--dry-run)
 fi
 
-python3 "$CLONE_DIR/scripts/install.py" "${INSTALL_ARGS[@]}"
+"$PYTHON" "$CLONE_DIR/scripts/install.py" "${INSTALL_ARGS[@]}"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   printf 'Dry run complete; no host files were changed.\n'

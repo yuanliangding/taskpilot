@@ -91,6 +91,24 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 
 会话锁、临时索引和 Hook 散列位于 `.git/taskpilot/`，只存在本地，不应提交。卸载会保留整个项目工作目录，并清理可确认由 TaskPilot 管理且未活动的本地运行态；活动会话或被手改的 Hook 会保留并提示。
 
+## 发布
+
+在仓库根目录安装 Python 3.11+、Bash、Git、Qoder CLI，以及 `pytest`、`ruff`、`pyright` 后，执行：
+
+```bash
+python scripts/release.py
+```
+
+该命令会检查 Shell 语法、运行回归测试、Lint、类型检查和 Qoder 插件校验，然后生成并验证 `dist/taskpilot-qoder-<version>.zip` 及其 SHA-256 文件。发布前需将 `CHANGELOG.md` 的 Unreleased 内容归入带日期的正式版本，并提交当前改动。
+
+```bash
+# 同时生成 Qoder 和 Cursor 发布包
+python scripts/release.py --kind all
+
+# 开发阶段允许未提交改动
+python scripts/release.py --allow-dirty
+```
+
 ## 了解更多
 
 - [使用详解](GUIDE.md)：工作原理、完整命令、任务格式、路由、失败恢复与常见问题。

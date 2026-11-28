@@ -1,7 +1,7 @@
 {
   "name": "taskpilot",
   "displayName": "TaskPilot Agent任务精灵",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Run a Git-synchronized task queue inside the current coding-agent conversation.",
   "author": { "name": "TaskPilot contributors" },
   "homepage": "https://gitee.com/yuanliangding/taskpilot",

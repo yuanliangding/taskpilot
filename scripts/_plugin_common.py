@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_NAME = "taskpilot"
-PLUGIN_VERSION = "0.3.0"
+PLUGIN_VERSION = "0.4.0"
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".DS_Store"}
 INSTALL_IGNORE_NAMES = RUNTIME_NAMES | {".git", ".github", "tests", "dist", "build"}
@@ -83,12 +83,15 @@ def validate_plugin(root: Path = PLUGIN_ROOT) -> dict[str, Any]:
         manifest = json.loads((root / relative).read_text(encoding="utf-8"))
         if manifest.get("name") != PLUGIN_NAME:
             raise InstallError(f"{relative} 名称必须为 {PLUGIN_NAME}")
+        if manifest.get("version") != PLUGIN_VERSION:
+            raise InstallError(f"{relative} 版本必须为 {PLUGIN_VERSION}")
         for key in ("skills", "commands"):
             target = manifest.get(key)
             if not isinstance(target, str) or not target.startswith("./"):
                 raise InstallError(f"{relative} 的 {key} 路径无效")
             if not (root / target).is_dir():
                 raise InstallError(f"{relative} 声明的目录不存在：{target}")
+    version_tuple(PLUGIN_VERSION)
     skill = (root / "skills/taskpilot/SKILL.md").read_text(encoding="utf-8")
     if not skill.startswith("---\n") or "\nname: taskpilot\n" not in skill:
         raise InstallError("Skill frontmatter 无效")

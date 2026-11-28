@@ -91,6 +91,24 @@ For a complex task, write the full description in a standalone file and keep onl
 
 Session locks, temporary indexes, and hook hashes live in `.git/taskpilot/`. They are local-only and must not be committed. Uninstall preserves the project workspace and removes only local runtime files verified as TaskPilot-managed and inactive. Active sessions or manually modified hooks are preserved and reported.
 
+## Releasing
+
+Install Python 3.11+, Bash, Git, the Qoder CLI, and the `pytest`, `ruff`, and `pyright` packages. From the repository root, run:
+
+```bash
+python scripts/release.py
+```
+
+The command checks shell syntax, runs regression tests, lint, type checking, and Qoder plugin validation, then builds and verifies `dist/taskpilot-qoder-<version>.zip` and its SHA-256 file. Before releasing, move Unreleased entries into a dated version section in `CHANGELOG.md` and commit the current changes.
+
+```bash
+# Build both Qoder and Cursor archives
+python scripts/release.py --kind all
+
+# Allow uncommitted changes during development
+python scripts/release.py --allow-dirty
+```
+
 ## Learn More
 
 - [Guide](GUIDE.en.md): architecture, full commands, task formats, routing, failure recovery, and FAQ.

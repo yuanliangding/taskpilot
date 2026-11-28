@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import subprocess
 import sys
 import threading
@@ -24,6 +25,15 @@ assert SPEC is not None and SPEC.loader is not None
 core = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = core
 SPEC.loader.exec_module(core)
+
+
+def create_symlink(link: Path, target: Path, target_is_directory: bool = False) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows 未启用创建符号链接所需的权限")
+        raise
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
@@ -284,7 +294,7 @@ class TestFormats:
         target.write_text("keep", encoding="utf-8")
         config_path = tmp_path / core.DEFAULT_CONFIG
         config_path.parent.mkdir()
-        config_path.symlink_to(target)
+        create_symlink(config_path, target)
 
         with pytest.raises(core.TaskPilotError, match="拒绝覆盖"):
             core.init_project(args(
@@ -411,7 +421,7 @@ class TestCleanup:
         outside = tmp_path / "outside-hook"
         outside.write_text("keep", encoding="utf-8")
         hook = tmp_path / ".git/hooks/post-commit"
-        hook.symlink_to(outside)
+        create_symlink(hook, outside)
 
         result = core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))
 
@@ -440,7 +450,7 @@ class TestCleanup:
         outside.mkdir()
         marker = outside / "keep.txt"
         marker.write_text("keep", encoding="utf-8")
-        (tmp_path / ".git/taskpilot").symlink_to(outside, target_is_directory=True)
+        create_symlink(tmp_path / ".git/taskpilot", outside, target_is_directory=True)
 
         result = core.cleanup_project(args(tmp_path, "cleanup", dry_run=False))
 
@@ -452,7 +462,7 @@ class TestCleanup:
         hooks = tmp_path / ".git/hooks"
         outside = tmp_path / "outside-hooks"
         hooks.rename(outside)
-        hooks.symlink_to(outside, target_is_directory=True)
+        create_symlink(hooks, outside, target_is_directory=True)
         hook = outside / "post-commit"
         hook.write_text("keep", encoding="utf-8")
 
@@ -465,7 +475,7 @@ class TestCleanup:
         git(tmp_path, "init")
         git_dir = tmp_path / "outside-git"
         (tmp_path / ".git").rename(git_dir)
-        (tmp_path / ".git").symlink_to(git_dir, target_is_directory=True)
+        create_symlink(tmp_path / ".git", git_dir, target_is_directory=True)
         hook = git_dir / "hooks/post-commit"
         hook.write_text("keep", encoding="utf-8")
 
