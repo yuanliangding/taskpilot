@@ -123,12 +123,12 @@ class Config:
 def _managed_paths(config: Config, git: Git) -> list[Path]:
     paths = [config.config_path, config.tasks, config.status, *_task_detail_files(config.tasks)]
     profiles = (config.agents, config.routing)
-    if any(path.exists() or git.tracked(path) for path in profiles):
+    if any(path.exists() or path.is_symlink() or git.tracked(path) for path in profiles):
         paths.extend(profiles)
     if config.tasks.parent != config.root:
         for name in ("README.md", "AGENTS.md"):
             path = config.tasks.parent / name
-            if path.exists() or git.tracked(path):
+            if path.exists() or path.is_symlink() or git.tracked(path):
                 paths.append(path)
     return paths
 
@@ -470,12 +470,15 @@ class Git:
     def clean(self) -> bool:
         return not self.run("status", "--porcelain", "--untracked-files=normal")
 
+    def pathspec(self, path: Path) -> str:
+        return f":(literal){path.relative_to(self.root).as_posix()}"
+
     def dirty_paths(self, *paths: Path) -> list[str]:
         if not paths:
             return []
-        relative = [path.relative_to(self.root).as_posix() for path in paths]
         output = self.run(
-            "status", "--porcelain=v1", "--untracked-files=all", "--", *relative, strip=False
+            "status", "--porcelain=v1", "--untracked-files=all", "--",
+            *(self.pathspec(path) for path in paths), strip=False,
         )
         return [line[3:] for line in output.splitlines() if line.strip()]
 
@@ -485,7 +488,9 @@ class Git:
 
     def ignored(self, path: Path) -> bool:
         relative = path.relative_to(self.root).as_posix()
-        return bool(self.run("check-ignore", "--", relative, check=False))
+        return bool(self.run(
+            "check-ignore", "-z", "--stdin", input_text=relative + "\0", check=False
+        ))
 
     def require_trackable(self, *paths: Path) -> None:
         for path in paths:
@@ -494,8 +499,11 @@ class Git:
                 raise TaskPilotError("paths.ignored", f"任务路径被 Git 忽略：{relative}", 3)
 
     def tracked(self, path: Path) -> bool:
+        """Return whether a path exists in either the index or HEAD."""
         relative = path.relative_to(self.root).as_posix()
-        return bool(self.run("ls-files", "--error-unmatch", "--", relative, check=False))
+        indexed = self.run("ls-files", "--error-unmatch", "--", self.pathspec(path), check=False)
+        committed = self.run("rev-parse", "--verify", "--quiet", f"HEAD:{relative}", check=False)
+        return bool(indexed or committed)
 
     def require_ready(self, *, allow_dirty: bool = False) -> None:
         if not allow_dirty:
@@ -526,7 +534,7 @@ class Git:
     def pull(self, *, allow_dirty: bool = False) -> None:
         if not allow_dirty:
             self.require_clean()
-            self.run("pull", "--rebase")
+            self.run("pull", "--rebase", "--no-autostash")
             return
         upstream = self.run(
             "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
@@ -544,7 +552,7 @@ class Git:
                     3,
                 )
         self.require_clean()
-        self.run("pull", "--rebase")
+        self.run("pull", "--rebase", "--no-autostash")
 
     def sync(self, config: Config, *, allow_dirty: bool = False) -> None:
         self.require_upstream(config)
@@ -615,7 +623,7 @@ class Git:
                 raise
         self.run("update-ref", "-m", message, f"refs/heads/{self.branch()}", commit, base)
         atomic_write(config.status, text)
-        self.run("add", "--", relative)
+        self.run("add", "--", self.pathspec(config.status))
         return commit
 
     def stop_signal(self, ref: str = "HEAD") -> str:
@@ -912,7 +920,7 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
     if len(set(targets)) != len(targets):
         raise TaskPilotError("init.paths", "初始文件路径必须互不相同")
     for path in targets:
-        if path.exists() or path.is_symlink():
+        if path.exists() or path.is_symlink() or git.tracked(path):
             raise TaskPilotError("init.exists", f"拒绝覆盖已有文件：{path.relative_to(root)}")
     config_text = (template / "taskpilot.toml").read_text(encoding="utf-8")
     config_text = config_text.replace(json.dumps(DEFAULT_TASKS), json.dumps(args.tasks, ensure_ascii=False))
@@ -922,7 +930,7 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
         atomic_write(path, content)
     result = {"result": "initialized", "config": config_path.relative_to(root).as_posix()}
     if commit:
-        relative = [path.relative_to(root).as_posix() for path in targets]
+        relative = [git.pathspec(path) for path in targets]
         try:
             git.run("add", "--", *relative)
             git.run("commit", "--only", "-m", "chore: 初始化 Agent任务精灵", "--", *relative)
@@ -933,7 +941,7 @@ def init_project(args: argparse.Namespace) -> dict[str, Any]:
                 except OSError:
                     unchanged = False
                 if unchanged:
-                    git.run("reset", "--", path.relative_to(root).as_posix(), check=False)
+                    git.run("reset", "--", git.pathspec(path), check=False)
                     path.unlink()
             raise TaskPilotError("init.commit_failed", f"初始化提交失败：{exc}", 3) from exc
         commit_id = git.run("rev-parse", "--short", "HEAD")

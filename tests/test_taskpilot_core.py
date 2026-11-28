@@ -723,6 +723,130 @@ class TestLifecycle:
         assert "do not commit" not in git(repo, "show", "HEAD:README.md")
         assert "do not commit" in git(repo, "show", ":README.md")
 
+    def test_init_commit_uses_literal_paths_and_preserves_staging(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.DEFAULT_CONFIG, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+            "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
+        ):
+            (repo / name).unlink()
+        commit(repo, "test: remove taskpilot config")
+        git(repo, "push")
+        unrelated = (repo / "docs/tasks/tasks1.md", repo / "docs/tasks/status1.md")
+        for path in unrelated:
+            path.write_text("keep staged\n", encoding="utf-8")
+            git(repo, "add", "--", path.relative_to(repo).as_posix())
+
+        result = core.init_project(args(
+            repo, "init", commit=True,
+            tasks="docs/tasks/tasks[1].md", status="docs/tasks/status[1].md",
+        ))
+
+        assert result["committed"] == "true" and result["pushed"] == "true"
+        assert "TASK-0001" in git(repo, "show", "HEAD:docs/tasks/tasks[1].md")
+        assert git(repo, "show", "HEAD:docs/tasks/status[1].md")
+        for path in unrelated:
+            relative = path.relative_to(repo).as_posix()
+            assert git(repo, "show", f"HEAD:{relative}", check=False) == ""
+            assert git(repo, "show", f":{relative}") == "keep staged"
+            assert git(remote, "show", f"main:{relative}", check=False) == ""
+        assert set(git(repo, "diff", "--cached", "--name-only").splitlines()) == {
+            path.relative_to(repo).as_posix() for path in unrelated
+        }
+
+        activate(repo)
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+        for path in unrelated:
+            relative = path.relative_to(repo).as_posix()
+            assert git(repo, "show", f"HEAD:{relative}", check=False) == ""
+            assert git(repo, "show", f":{relative}") == "keep staged"
+
+    def test_init_commit_failure_preserves_staging_with_literal_paths(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.DEFAULT_CONFIG, "docs/tasks/tasks.md", "docs/tasks/status.md",
+            "docs/tasks/agents.toml", "docs/tasks/routing.toml",
+            "docs/tasks/tasks/TASK-0001.md", "docs/tasks/README.md", "docs/tasks/AGENTS.md",
+        ):
+            (repo / name).unlink()
+        commit(repo, "test: remove taskpilot config")
+        git(repo, "push")
+        unrelated = repo / "docs/tasks/tasks1.md"
+        unrelated.write_text("keep staged\n", encoding="utf-8")
+        git(repo, "add", "--", "docs/tasks/tasks1.md")
+        original = core.Git.run
+
+        def fail_commit(git_instance: Any, *command: str, **kwargs: object) -> str:
+            if command and command[0] == "commit":
+                raise core.TaskPilotError("git.command", "injected failure", 3)
+            return original(git_instance, *command, **kwargs)
+
+        monkeypatch.setattr(core.Git, "run", fail_commit)
+        with pytest.raises(core.TaskPilotError, match="初始化提交失败"):
+            core.init_project(args(
+                repo, "init", commit=True,
+                tasks="docs/tasks/tasks[1].md", status="docs/tasks/status[1].md",
+            ))
+
+        assert not (repo / "docs/tasks/tasks[1].md").exists()
+        assert not (repo / core.DEFAULT_CONFIG).exists()
+        assert git(repo, "show", ":docs/tasks/tasks1.md") == "keep staged"
+        assert git(repo, "status", "--porcelain") == "A  docs/tasks/tasks1.md"
+
+    def test_init_commit_rejects_staged_deleted_target(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        for name in (
+            core.DEFAULT_CONFIG, "docs/tasks/status.md", "docs/tasks/agents.toml",
+            "docs/tasks/routing.toml", "docs/tasks/tasks/TASK-0001.md",
+            "docs/tasks/README.md", "docs/tasks/AGENTS.md",
+        ):
+            (repo / name).unlink()
+        commit(repo, "test: keep only tasks target")
+        git(repo, "push")
+        git(repo, "rm", "--", "docs/tasks/tasks.md")
+        unrelated = repo / "unrelated.txt"
+        unrelated.write_text("keep staged\n", encoding="utf-8")
+        git(repo, "add", "--", "unrelated.txt")
+        before = git(repo, "rev-parse", "HEAD")
+
+        with pytest.raises(core.TaskPilotError, match="拒绝覆盖"):
+            core.init_project(args(repo, "init", commit=True))
+
+        assert git(repo, "rev-parse", "HEAD") == before
+        assert not (repo / core.DEFAULT_CONFIG).exists()
+        assert not (repo / "docs/tasks/tasks.md").exists()
+        assert git(repo, "show", ":docs/tasks/tasks.md", check=False) == ""
+        assert git(repo, "show", ":unrelated.txt") == "keep staged"
+        assert set(git(repo, "diff", "--cached", "--name-status").splitlines()) == {
+            "D\tdocs/tasks/tasks.md", "A\tunrelated.txt",
+        }
+
+    def test_git_path_queries_use_literal_paths(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        git(repo, "init", "-b", "main")
+        git(repo, "config", "user.name", "TaskPilot Test")
+        git(repo, "config", "user.email", "taskpilot@example.invalid")
+        literal = repo / "tasks[1].md"
+        matching = repo / "tasks1.md"
+        missing_literal = repo / "missing[1].md"
+        matching_missing = repo / "missing1.md"
+        for path in (literal, matching, matching_missing):
+            path.write_text("seed\n", encoding="utf-8")
+        commit(repo, "test: seed literal paths")
+        literal.write_text("changed\n", encoding="utf-8")
+        matching.write_text("changed\n", encoding="utf-8")
+        wrapper = core.Git(repo)
+
+        assert wrapper.dirty_paths(literal) == ["tasks[1].md"]
+        assert wrapper.tracked(missing_literal) is False
+        assert wrapper.tracked(matching_missing) is True
+
     @pytest.mark.parametrize("staged", [False, True])
     def test_claim_and_complete_preserve_unrelated_dirty_worktree(
         self, remote: Path, tmp_path: Path, staged: bool
@@ -942,6 +1066,28 @@ class TestLifecycle:
                 activate(repo)
 
             path.write_bytes(content)
+
+    @pytest.mark.parametrize("relatives", [
+        ("docs/tasks/README.md",),
+        ("docs/tasks/AGENTS.md",),
+        ("docs/tasks/agents.toml", "docs/tasks/routing.toml"),
+    ])
+    def test_activate_rejects_staged_deleted_managed_files(
+        self, remote: Path, tmp_path: Path, relatives: tuple[str, ...]
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        git(repo, "rm", "--", *relatives)
+        config = core.Config.load(repo)
+        managed = core._managed_paths(config, core.Git(repo))
+
+        assert all(repo / relative in managed for relative in relatives)
+        with pytest.raises(core.TaskPilotError, match="托管文件"):
+            activate(repo)
+
+        assert not (repo / ".git/hooks/post-commit").exists()
+        assert set(git(repo, "diff", "--cached", "--name-status").splitlines()) == {
+            f"D\t{relative}" for relative in relatives
+        }
 
     def test_dirty_worktree_blocks_remote_advance_without_overwrite(
         self, remote: Path, tmp_path: Path
