@@ -23,7 +23,7 @@ jobs:
       - name: Test
         run: python -m pytest -q tests
       - name: Build release archives
-        run: python scripts/package.py --output-dir dist
+        run: python scripts/release.py --build-only --output-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: taskpilot-packages

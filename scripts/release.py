@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import zipfile
@@ -18,6 +19,26 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_QODER_ZIP_BYTES = 20 * 1024 * 1024
+COMMON_DIRECTORIES = ("assets", "bin", "commands", "scripts", "skills", "templates")
+COMMON_FILES = (
+    "CHANGELOG.md", "GUIDE.en.md", "GUIDE.md", "LICENSE", "README.md", "README.en.md",
+)
+EXCLUDED_NAMES = {
+    ".DS_Store",
+    ".git",
+    ".github",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "tests",
+}
+FORBIDDEN_SUFFIXES = {".key", ".pem", ".pyc", ".pyo"}
+EXCLUDED_FILES = {Path("scripts/release.py")}
+QODER_MANIFEST = Path(".qoder-plugin/plugin.json")
+CURSOR_MANIFEST = Path(".cursor-plugin/plugin.json")
 VERSION_FILES = (
     ".qoder-plugin/plugin.json",
     ".cursor-plugin/plugin.json",
@@ -43,13 +64,18 @@ def run_command(
         raise ReleaseError(f"命令失败，退出码 {result.returncode}：{command[0]}")
 
 
-def manifest_version(root: Path) -> str:
-    path = root / ".qoder-plugin/plugin.json"
+def read_json(path: Path) -> dict[str, object]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ReleaseError(f"无法读取 {path}: {exc}") from exc
-    version = data.get("version") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise ReleaseError(f"{path} 必须是 JSON 对象")
+    return data
+
+
+def manifest_version(root: Path) -> str:
+    version = read_json(root / QODER_MANIFEST).get("version")
     if not isinstance(version, str) or re.fullmatch(r"\d+\.\d+\.\d+", version) is None:
         raise ReleaseError(".qoder-plugin/plugin.json 中的版本号无效")
     return version
@@ -141,15 +167,15 @@ def update_changelog(root: Path, version: str, release_date: date | None = None)
 
 def validate_version_sync(root: Path, version: str) -> None:
     for relative in VERSION_FILES[:2]:
-        data = json.loads((root / relative).read_text(encoding="utf-8"))
+        data = read_json(root / relative)
         if data.get("version") != version:
-            raise ReleaseError(f"{relative} 版本必须为 {version}")
+            raise ReleaseError(f"版本号不一致：{relative} 必须为 {version}")
     common = (root / "scripts/_plugin_common.py").read_text(encoding="utf-8")
     installer = (root / "install.sh").read_text(encoding="utf-8")
     if f'PLUGIN_VERSION = "{version}"' not in common:
-        raise ReleaseError(f"PLUGIN_VERSION 必须为 {version}")
+        raise ReleaseError(f"版本号不一致：PLUGIN_VERSION 必须为 {version}")
     if f'INSTALLER_VERSION="{version}"' not in installer:
-        raise ReleaseError(f"INSTALLER_VERSION 必须为 {version}")
+        raise ReleaseError(f"版本号不一致：INSTALLER_VERSION 必须为 {version}")
     for relative in GUIDE_FILES:
         if f"--ref v{version}" not in (root / relative).read_text(encoding="utf-8"):
             raise ReleaseError(f"{relative} 缺少版本 {version} 的安装示例")
@@ -207,34 +233,63 @@ def validate_changelog(root: Path, version: str) -> None:
         raise ReleaseError("CHANGELOG.md 的 Unreleased 仍有未发布内容，请先归入正式版本")
 
 
-def find_bash() -> str:
-    if os.name == "nt":
-        candidates: list[Path] = []
-        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            base = os.environ.get(variable)
-            if base:
-                candidates.append(Path(base) / "Git/bin/bash.exe")
-                if variable == "LOCALAPPDATA":
-                    candidates.append(Path(base) / "Programs/Git/bin/bash.exe")
+def excluded(relative: Path) -> bool:
+    for part in relative.parts:
+        if part in EXCLUDED_NAMES or part == ".env" or part.startswith(".env."):
+            return True
+        if any(part.endswith(suffix) for suffix in FORBIDDEN_SUFFIXES):
+            return True
+    return False
+
+
+def collect_files(root: Path, kind: str) -> list[Path]:
+    manifest = QODER_MANIFEST if kind == "qoder" else CURSOR_MANIFEST
+    required = [root / manifest, *(root / name for name in COMMON_FILES)]
+    required.extend(root / name for name in COMMON_DIRECTORIES)
+    for path in required:
+        if not path.exists():
+            raise ReleaseError(f"缺少发布文件：{path.relative_to(root)}")
+
+    files: list[Path] = []
+    for relative_name in (str(manifest), *COMMON_FILES, *COMMON_DIRECTORIES):
+        path = root / relative_name
+        candidates = path.rglob("*") if path.is_dir() else [path]
         for candidate in candidates:
+            relative = candidate.relative_to(root)
+            if relative in EXCLUDED_FILES or excluded(relative):
+                continue
+            if candidate.is_symlink():
+                raise ReleaseError(f"发布包包含符号链接：{relative}")
             if candidate.is_file():
-                return str(candidate)
-    found = shutil.which("bash")
-    if found is None:
-        raise ReleaseError("未找到 Bash；Windows 请安装 Git for Windows 并确保 Git Bash 可用")
-    return found
+                files.append(candidate)
+    return sorted(set(files))
 
 
-def find_qoder() -> str:
-    for name in ("qoder-cn", "qoder", "qodercli"):
-        found = shutil.which(name)
-        if found:
-            return found
-    raise ReleaseError("未找到 qoder-cn、qoder 或 qodercli CLI")
+def zip_info(path: Path, relative: Path) -> zipfile.ZipInfo:
+    executable = bool(path.stat().st_mode & 0o111)
+    info = zipfile.ZipInfo(relative.as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
+    info.create_system = 3
+    info.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
+    info.compress_type = zipfile.ZIP_DEFLATED
+    return info
+
+
+def build_archive(root: Path, kind: str, output_dir: Path, version: str) -> Path:
+    files = collect_files(root, kind)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    archive = output_dir / f"taskpilot-{kind}-{version}.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+        for path in files:
+            bundle.writestr(zip_info(path, path.relative_to(root)), path.read_bytes())
+    if kind == "qoder" and archive.stat().st_size > MAX_QODER_ZIP_BYTES:
+        raise ReleaseError("Qoder 发布包超过 20 MB 限制")
+    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+    archive.with_suffix(".zip.sha256").write_text(f"{checksum}  {archive.name}\n", encoding="utf-8")
+    return archive
 
 
 def verify_archive(archive: Path, kind: str, version: str) -> int:
-    manifest = ".qoder-plugin/plugin.json" if kind == "qoder" else ".cursor-plugin/plugin.json"
+    manifest = (QODER_MANIFEST if kind == "qoder" else CURSOR_MANIFEST).as_posix()
     try:
         with zipfile.ZipFile(archive) as bundle:
             names = set(bundle.namelist())
@@ -262,20 +317,68 @@ def verify_archive(archive: Path, kind: str, version: str) -> int:
     return size
 
 
+def build_and_verify(root: Path, kinds: tuple[str, ...], output_dir: Path, version: str) -> None:
+    print("\n构建并验证发布包", flush=True)
+    for kind in kinds:
+        archive = build_archive(root, kind, output_dir, version)
+        size = verify_archive(archive, kind, version)
+        print(f"  {archive} ({size} bytes)", flush=True)
+
+
+def find_bash() -> str:
+    if os.name == "nt":
+        candidates: list[Path] = []
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(variable)
+            if base:
+                candidates.append(Path(base) / "Git/bin/bash.exe")
+                if variable == "LOCALAPPDATA":
+                    candidates.append(Path(base) / "Programs/Git/bin/bash.exe")
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+    found = shutil.which("bash")
+    if found is None:
+        raise ReleaseError("未找到 Bash；Windows 请安装 Git for Windows 并确保 Git Bash 可用")
+    return found
+
+
+def find_qoder() -> str:
+    for name in ("qoder-cn", "qoder", "qodercli"):
+        found = shutil.which(name)
+        if found:
+            return found
+    raise ReleaseError("未找到 qoder-cn、qoder 或 qodercli CLI")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="完成 TaskPilot 发布检查并生成插件 ZIP")
-    parser.add_argument("--kind", choices=("qoder", "cursor", "all"), default="qoder")
+    parser.add_argument("--kind", choices=("qoder", "cursor", "all"), default=None)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
     parser.add_argument("--allow-dirty", action="store_true", help="允许在未提交工作区上开发校验")
     parser.add_argument(
-        "--bump", choices=("patch", "minor", "major"), default="patch",
-        help="发布前自动递增版本，默认 patch",
+        "--bump", choices=("patch", "minor", "major"), default=None,
+        help="完整发布时递增版本，默认 patch",
     )
-    parser.add_argument("--no-bump", action="store_true", help="仅验证当前版本，不递增版本号")
+    parser.add_argument("--no-bump", action="store_true", help="完整发布仅验证当前版本，不递增版本号")
+    parser.add_argument(
+        "--build-only", action="store_true",
+        help="仅构建并验证当前版本发布包，不递增版本或执行发布检查",
+    )
     args = parser.parse_args()
+    kind = args.kind or ("all" if args.build_only else "qoder")
+    kinds = ("qoder", "cursor") if kind == "all" else (kind,)
 
     snapshots: dict[Path, bytes] = {}
     try:
+        if args.build_only:
+            if args.bump is not None:
+                raise ReleaseError("--build-only 不能与 --bump 同时使用")
+            version = manifest_version(ROOT)
+            validate_version_sync(ROOT, version)
+            build_and_verify(ROOT, kinds, args.output_dir.resolve(), version)
+            return 0
+
         for module in ("pytest", "ruff", "pyright"):
             if importlib.util.find_spec(module) is None:
                 raise ReleaseError(f"缺少开发依赖 {module}；请运行 python -m pip install pytest ruff pyright")
@@ -285,7 +388,7 @@ def main() -> int:
             version = manifest_version(ROOT)
             validate_changelog(ROOT, version)
         else:
-            version, snapshots = prepare_version_bump(ROOT, args.bump)
+            version, snapshots = prepare_version_bump(ROOT, args.bump or "patch")
             print(f"版本已递增：{version}", flush=True)
         validate_version_sync(ROOT, version)
         bash = find_bash()
@@ -306,29 +409,13 @@ def main() -> int:
             ("Lint", [sys.executable, "-m", "ruff", "check", "."]),
             ("类型检查", [sys.executable, "-m", "pyright", "--pythonpath", sys.executable]),
             ("Qoder 插件校验", [qoder, "plugins", "validate", "."]),
-            (
-                "构建发布包",
-                [
-                    sys.executable,
-                    str(ROOT / "scripts/package.py"),
-                    "--kind",
-                    args.kind,
-                    "--output-dir",
-                    str(args.output_dir.resolve()),
-                ],
-            ),
         ]
         for index, (label, command) in enumerate(steps, start=1):
-            print(f"\n[{index}/{len(steps)}] {label}", flush=True)
+            print(f"\n[{index}/{len(steps) + 1}] {label}", flush=True)
             run_command(command, env=env)
 
-        output_dir = args.output_dir.resolve()
-        kinds = ("qoder", "cursor") if args.kind == "all" else (args.kind,)
-        print(f"\n发布包验证通过（TaskPilot {version}）：", flush=True)
-        for kind in kinds:
-            archive = output_dir / f"taskpilot-{kind}-{version}.zip"
-            size = verify_archive(archive, kind, version)
-            print(f"  {archive} ({size} bytes)", flush=True)
+        build_and_verify(ROOT, kinds, args.output_dir.resolve(), version)
+        print(f"\n发布包验证通过（TaskPilot {version}）", flush=True)
         return 0
     except (ReleaseError, OSError) as exc:
         if snapshots:

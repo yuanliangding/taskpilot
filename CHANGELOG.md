@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 发布与打包整合为单一的 `scripts/release.py`，新增 `--build-only` 供维护和 CI 在不递增版本的情况下构建发布包。
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

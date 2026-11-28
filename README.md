@@ -99,7 +99,7 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 python scripts/release.py
 ```
 
-该命令默认先递增 patch 版本，再检查 Shell 语法、运行回归测试、Lint、类型检查和 Qoder 插件校验，最后生成并验证 `dist/taskpilot-qoder-<version>.zip` 及其 SHA-256 文件。版本递增会自动同步双宿主 `plugin.json`、`PLUGIN_VERSION`、`INSTALLER_VERSION`、GUIDE 示例、测试断言和 CHANGELOG，并把 Unreleased 内容归入带日期的新版本；任一校验失败会回滚本次版本变更。
+该命令默认先递增 patch 版本，再检查 Shell 语法、运行回归测试、Lint、类型检查和 Qoder 插件校验，最后生成并验证 `dist/taskpilot-qoder-<version>.zip` 及其 SHA-256 文件。版本递增会自动同步双宿主 `plugin.json`、`PLUGIN_VERSION`、`INSTALLER_VERSION`、GUIDE 示例、测试断言和 CHANGELOG，并把 Unreleased 内容归入带日期的新版本；任一校验失败会回滚本次版本变更。发布与打包已整合为同一个脚本；维护脚本调整或 CI 打包使用 `--build-only`，不会递增版本。
 
 ```bash
 # 同时生成 Qoder 和 Cursor 发布包
@@ -110,6 +110,9 @@ python scripts/release.py --bump minor
 
 # 仅验证当前版本，不递增版本号
 python scripts/release.py --no-bump
+
+# 仅构建当前版本的双宿主发布包，不递增版本或执行发布检查
+python scripts/release.py --build-only
 
 # 开发阶段允许未提交改动
 python scripts/release.py --allow-dirty

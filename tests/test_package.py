@@ -14,13 +14,15 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGER = ROOT / "scripts/package.py"
 PLUGIN_VERSION = json.loads((ROOT / ".qoder-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
 
 
-def run_packager(source: Path, output: Path) -> subprocess.CompletedProcess[str]:
+def run_builder(source: Path, output: Path, *extra: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(source / "scripts/package.py"), "--output-dir", str(output)],
+        [
+            sys.executable, str(source / "scripts/release.py"), "--build-only",
+            "--output-dir", str(output), *extra,
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -41,9 +43,29 @@ def copy_source(tmp_path: Path) -> Path:
     return source
 
 
+def test_build_only_does_not_change_version_files(tmp_path: Path) -> None:
+    relatives = (
+        ".qoder-plugin/plugin.json", ".cursor-plugin/plugin.json",
+        "scripts/_plugin_common.py", "install.sh", "CHANGELOG.md", "GUIDE.md", "GUIDE.en.md",
+    )
+    before = {relative: (ROOT / relative).read_bytes() for relative in relatives}
+
+    result = run_builder(ROOT, tmp_path / "dist")
+
+    assert result.returncode == 0, result.stderr
+    assert {relative: (ROOT / relative).read_bytes() for relative in relatives} == before
+
+
+def test_build_only_rejects_version_bump(tmp_path: Path) -> None:
+    result = run_builder(ROOT, tmp_path / "dist", "--bump", "patch")
+
+    assert result.returncode == 2
+    assert "--build-only 不能与 --bump 同时使用" in result.stderr
+
+
 def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> None:
     output = tmp_path / "dist"
-    result = run_packager(ROOT, output)
+    result = run_builder(ROOT, output)
     assert result.returncode == 0, result.stderr
 
     for kind, manifest, other_manifest in (
@@ -66,6 +88,7 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
         assert "scripts/task_runner.py" in names
         assert "scripts/task_routing.py" in names
         assert "scripts/release.py" not in names
+        assert "scripts/package.py" not in names
         assert "templates/agents.toml" in names
         assert "templates/routing.toml" in names
         assert "templates/task_detail.md" in names
@@ -88,8 +111,8 @@ def test_archives_have_host_specific_manifests_and_checksums(tmp_path: Path) -> 
 def test_archives_are_deterministic(tmp_path: Path) -> None:
     first = tmp_path / "first"
     second = tmp_path / "second"
-    assert run_packager(ROOT, first).returncode == 0
-    assert run_packager(ROOT, second).returncode == 0
+    assert run_builder(ROOT, first).returncode == 0
+    assert run_builder(ROOT, second).returncode == 0
     for kind in ("qoder", "cursor"):
         name = f"taskpilot-{kind}-{PLUGIN_VERSION}.zip"
         assert (first / name).read_bytes() == (second / name).read_bytes()
@@ -109,7 +132,7 @@ def test_version_mismatch_is_rejected(tmp_path: Path, relative: str) -> None:
     else:
         content = target.read_text(encoding="utf-8")
         target.write_text(content.replace(f'"{PLUGIN_VERSION}"', '"9.9.9"', 1), encoding="utf-8")
-    result = run_packager(source, tmp_path / "dist")
+    result = run_builder(source, tmp_path / "dist")
     assert result.returncode == 2
     assert "版本号不一致" in result.stderr
 
@@ -122,6 +145,6 @@ def test_symlink_is_rejected(tmp_path: Path) -> None:
         if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
             pytest.skip("Windows 未启用创建符号链接所需的权限")
         raise
-    result = run_packager(source, tmp_path / "dist")
+    result = run_builder(source, tmp_path / "dist")
     assert result.returncode == 2
     assert "符号链接" in result.stderr

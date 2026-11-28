@@ -521,7 +521,7 @@ class TestPackaging:
     def test_launchers_are_executable(self) -> None:
         for relative in (
             "bin/taskpilot", "install.sh", "scripts/task_runner.py", "scripts/install.py",
-            "scripts/uninstall.py", "scripts/package.py",
+            "scripts/uninstall.py",
         ):
             assert (SOURCE / relative).stat().st_mode & stat.S_IXUSR, relative
 

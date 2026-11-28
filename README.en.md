@@ -99,7 +99,7 @@ Install Python 3.11+, Bash, Git, the Qoder CLI, and the `pytest`, `ruff`, and `p
 python scripts/release.py
 ```
 
-The command increments the patch version by default, then checks shell syntax, runs regression tests, lint, type checking, and Qoder plugin validation, and finally builds and verifies `dist/taskpilot-qoder-<version>.zip` and its SHA-256 file. The bump synchronizes both host manifests, `PLUGIN_VERSION`, `INSTALLER_VERSION`, GUIDE examples, test assertions, and CHANGELOG, and moves Unreleased entries into the dated new version. Any failed check rolls back the version changes.
+The command increments the patch version by default, then checks shell syntax, runs regression tests, lint, type checking, and Qoder plugin validation, and finally builds and verifies `dist/taskpilot-qoder-<version>.zip` and its SHA-256 file. The bump synchronizes both host manifests, `PLUGIN_VERSION`, `INSTALLER_VERSION`, GUIDE examples, test assertions, and CHANGELOG, and moves Unreleased entries into the dated new version. Any failed check rolls back the version changes. Releasing and packaging now share one script; use `--build-only` for maintenance or CI builds without bumping the version.
 
 ```bash
 # Build both Qoder and Cursor archives
@@ -110,6 +110,9 @@ python scripts/release.py --bump minor
 
 # Validate the current version without bumping it
 python scripts/release.py --no-bump
+
+# Build both archives for the current version without release checks or a bump
+python scripts/release.py --build-only
 
 # Allow uncommitted changes during development
 python scripts/release.py --allow-dirty
