@@ -118,6 +118,8 @@ python scripts/release.py --build-only
 python scripts/release.py --allow-dirty
 ```
 
+See [Release and Maintenance Packaging](GUIDE.en.md#release-and-maintenance-packaging) for every option, default, combination, prerequisite, and output.
+
 ## Learn More
 
 - [Guide](GUIDE.en.md): architecture, full commands, task formats, routing, failure recovery, and FAQ.

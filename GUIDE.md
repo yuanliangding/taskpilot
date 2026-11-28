@@ -399,6 +399,123 @@ TaskPilot 不会：
 
 TaskPilot 托管文件有未提交改动、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝；无关工作区改动不会被当作阻断。若远端已更新且工作区有改动，同步会暂停，冲突现场和无关改动都会原样保留。
 
+## 发布与维护打包
+
+`scripts/release.py` 是 TaskPilot 仓库的唯一发布与打包入口。以下命令均在仓库根目录执行；它不是业务项目安装后使用的 `task_runner.py`。
+
+### 三种运行模式
+
+| 模式 | 命令 | 版本行为 | 检查范围 | 默认产物 |
+| --- | --- | --- | --- | --- |
+| 完整发布 | `python scripts/release.py` | 默认递增 patch | 版本同步、Shell、回归测试、Lint、类型检查、Qoder 校验、打包验证 | Qoder 包 |
+| 当前版本完整验证 | `python scripts/release.py --no-bump` | 不递增 | 与完整发布相同 | Qoder 包 |
+| 仅打包 | `python scripts/release.py --build-only` | 不递增 | 只校验版本一致性、构建并验证归档 | Qoder 和 Cursor 双包 |
+
+维护脚本、发布工具、CI 和内部重构不需要发布新版本时，使用 `--build-only`。只有面向用户的功能或修复需要发布时，才执行完整发布。
+
+### 环境要求
+
+- 完整发布和 `--no-bump`：Python 3.11+、Bash、Git、Qoder CLI，以及 `pytest`、`ruff`、`pyright`。
+- `--build-only`：只需要 Python 3.11+ 和完整的仓库源码，不依赖 Bash、Git、Qoder CLI 或测试工具。
+- 完整发布默认要求 Git 工作区干净；开发阶段可用 `--allow-dirty` 跳过该检查。
+- 自动递增版本要求 `CHANGELOG.md` 的 `Unreleased` 有可发布内容。
+- `--no-bump` 要求当前版本已有带日期的正式 CHANGELOG 标题，且 `Unreleased` 为空。
+- 即使只构建 Cursor 包，完整发布仍会执行 Qoder 插件校验，因此仍需 Qoder CLI。
+
+### 参数说明
+
+| 参数 | 取值与默认值 | 说明 |
+| --- | --- | --- |
+| `-h`, `--help` | 无参数 | 显示命令行帮助后退出，不修改文件或构建发布包。 |
+| `--kind {qoder,cursor,all}` | 完整发布默认 `qoder`；`--build-only` 默认 `all` | 选择构建宿主。`all` 生成双宿主包。两种模式均使用此参数。 |
+| `--output-dir PATH` | 默认 `dist` | 指定 ZIP 和 `.zip.sha256` 的输出目录；相对路径按当前工作目录解析。两种模式均使用此参数。 |
+| `--allow-dirty` | 开关，默认关闭 | 只对完整发布生效，允许在未提交工作区上运行校验。不会暂存、提交或清理现场改动；`--build-only` 会忽略此参数。 |
+| `--bump {patch,minor,major}` | 完整发布默认 `patch` | 完整发布前递增版本。`patch` 用于兼容修复，`minor` 用于向后兼容的新功能，`major` 用于不兼容变更。不能与 `--build-only` 同用。 |
+| `--no-bump` | 开关，默认关闭 | 完整发布但不递增版本，仍执行全部发布检查并构建当前版本包。不能替代 `--build-only`。 |
+| `--build-only` | 开关，默认关闭 | 只构建并验证当前版本包，不递增版本，也不执行 Shell、测试、Lint、类型检查或 Qoder 校验。不能与 `--bump` 同用。 |
+
+参数组合建议：
+
+- `--kind` 和 `--output-dir` 可用于完整发布、`--no-bump` 和 `--build-only`。
+- `--bump` 与 `--no-bump` 只用于完整发布，建议二选一；当前若同时提供，以 `--no-bump` 为准。
+- `--allow-dirty` 只影响完整发布的工作区检查；`--build-only` 本身不检查工作区，也会忽略 `--allow-dirty`。
+- `--build-only` 与 `--no-bump` 同时出现时只执行打包，无需这样组合。
+- 不带 `--kind` 时，完整发布只构建 Qoder 包；`--build-only` 构建 Qoder 和 Cursor 双包。
+
+### 完整发布流程
+
+1. 先把本次功能或修复记录到 `CHANGELOG.md` 的 `Unreleased`，并提交推送当前改动，使工作区干净。
+2. 执行 `python scripts/release.py`，或按变更类型选择 `--bump minor` / `--bump major`。
+3. 脚本以 `.qoder-plugin/plugin.json` 为版本基准，同步 `.cursor-plugin/plugin.json`、`scripts/_plugin_common.py` 的 `PLUGIN_VERSION`、`install.sh` 的 `INSTALLER_VERSION`、中英文 GUIDE 的版本示例、测试中的旧版本断言和 CHANGELOG。
+4. `Unreleased` 内容自动归入带当天日期的新版本标题，随后执行 Shell 语法、回归测试、Ruff、Pyright 和 Qoder 插件校验。
+5. 构建确定性 ZIP 和 SHA-256 文件，并验证顶层宿主清单、插件名、版本号、安全路径、校验值及 Qoder 包 20 MB 限制。
+6. 任一校验失败或中断时，回滚本次版本文件变更；错误退出码为 `2`，中断退出码为 `130`。
+
+### 常用示例
+
+```bash
+# 查看全部参数
+python scripts/release.py --help
+
+# 修复发布：递增 patch，构建 Qoder 包
+python scripts/release.py
+
+# 新功能发布：递增 minor，同时构建双宿主包
+python scripts/release.py --bump minor --kind all
+
+# 不兼容变更发布：递增 major
+python scripts/release.py --bump major
+
+# 不递增版本，但完整验证并构建当前 Qoder 包
+python scripts/release.py --no-bump
+
+# 开发阶段允许未提交改动
+python scripts/release.py --allow-dirty --bump patch
+
+# 维护或 CI：不升版本，构建双宿主包
+python scripts/release.py --build-only
+
+# 只构建当前版本的 Cursor 包到自定义目录
+python scripts/release.py --build-only --kind cursor --output-dir artifacts
+```
+
+### 输出文件
+
+默认输出到 `dist/`。完整发布默认只生成 Qoder 包；使用 `--kind all` 或 `--build-only` 默认生成以下双宿主文件：
+
+```text
+dist/taskpilot-qoder-<version>.zip
+dist/taskpilot-qoder-<version>.zip.sha256
+dist/taskpilot-cursor-<version>.zip
+dist/taskpilot-cursor-<version>.zip.sha256
+```
+
+归档不包含 `release.py`、测试、`.git`、`.github`、缓存目录、环境文件和常见密钥文件。Qoder 与 Cursor 包分别只包含对应宿主的顶层清单。
+
+### 发布后操作
+
+脚本成功后只修改版本相关文件并生成本地发布包，**不会自动提交、推送、创建 Tag 或上传制品**。请先检查 `git diff` 和发布包，再按项目规则提交推送；需要正式标签时另行创建并推送 Tag。
+
+退出码为 `0` 表示成功，`2` 表示参数或发布错误，`130` 表示用户中断。失败回滚覆盖本次版本文件变更，不会删除输出目录中已经生成的归档。
+
+### 常见发布问题
+
+**提示 Unreleased 没有可发布内容？**
+
+先补充本次变更记录；如果只是维护打包，不使用完整发布，改用 `--build-only`。
+
+**提示工作区不干净？**
+
+先提交并推送当前改动，或在开发阶段显式使用 `--allow-dirty`。
+
+**只构建 Cursor，为什么仍要求 Qoder CLI？**
+
+完整发布统一执行 Qoder 插件校验。若只需 Cursor 归档，使用 `--build-only --kind cursor`。
+
+**`--no-bump` 和 `--build-only` 有什么区别？**
+
+`--no-bump` 会运行完整发布检查和 Qoder 校验；`--build-only` 只校验版本一致性并打包，适合维护和 CI。
+
 ## 常见问题
 
 **安装后为什么还要 reload？**

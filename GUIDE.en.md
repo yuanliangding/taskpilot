@@ -399,6 +399,123 @@ TaskPilot does not:
 
 Startup is rejected when TaskPilot-managed files have uncommitted changes, HEAD is detached, an upstream is missing, or a Git operation is unfinished; unrelated worktree changes are not blockers. If the remote has advanced while the worktree has changes, synchronization pauses and both conflict artifacts and unrelated changes are preserved as-is.
 
+## Release and Maintenance Packaging
+
+`scripts/release.py` is the only release and packaging entry point in the TaskPilot repository. Run the commands below from the repository root. This script is for maintainers; it is not the `task_runner.py` installed into a business project.
+
+### Operating Modes
+
+| Mode | Command | Version behavior | Checks | Default artifacts |
+| --- | --- | --- | --- | --- |
+| Full release | `python scripts/release.py` | Increments patch by default | Version sync, shell syntax, regression tests, lint, type checking, Qoder validation, and archive verification | Qoder archive |
+| Full validation of the current version | `python scripts/release.py --no-bump` | No increment | Same checks as a full release | Qoder archive |
+| Packaging only | `python scripts/release.py --build-only` | No increment | Version consistency, archive build, and archive verification only | Qoder and Cursor archives |
+
+Use `--build-only` for maintenance scripts, release tooling, CI, and internal refactors that do not need a new user-facing release. Use a full release only for features or fixes that should be published.
+
+### Requirements
+
+- Full releases and `--no-bump`: Python 3.11+, Bash, Git, the Qoder CLI, and the `pytest`, `ruff`, and `pyright` packages.
+- `--build-only`: Python 3.11+ and a complete source checkout only. Bash, Git, the Qoder CLI, and test tools are not required.
+- A full release requires a clean Git worktree by default. Use `--allow-dirty` to skip this check during development.
+- Automatic version increments require release notes under `Unreleased` in `CHANGELOG.md`.
+- `--no-bump` requires a dated formal CHANGELOG heading for the current version and an empty `Unreleased` section.
+- Even a Cursor-only full release runs Qoder plugin validation, so the Qoder CLI is still required.
+
+### Options
+
+| Option | Values and default | Description |
+| --- | --- | --- |
+| `-h`, `--help` | No value | Show command-line help and exit without changing files or building archives. |
+| `--kind {qoder,cursor,all}` | Full release: `qoder`; `--build-only`: `all` | Select the host archive. `all` builds both hosts. Available in every mode. |
+| `--output-dir PATH` | `dist` | Directory for ZIP and `.zip.sha256` files. Relative paths resolve from the current working directory. Available in every mode. |
+| `--allow-dirty` | Flag; off by default | Allow full release checks with an uncommitted worktree. It does not stage, commit, or clean up changes. Ignored by `--build-only`. |
+| `--bump {patch,minor,major}` | Full release: `patch` | Increment the version before a full release. Use `patch` for compatible fixes, `minor` for backward-compatible features, and `major` for incompatible changes. Cannot be combined with `--build-only`. |
+| `--no-bump` | Flag; off by default | Run all full release checks and build the current version without incrementing it. This is not a replacement for `--build-only`. |
+| `--build-only` | Flag; off by default | Check version consistency, then build and verify current-version archives. Skips shell, test, lint, type, and Qoder release checks. Cannot be combined with `--bump`. |
+
+Option combinations:
+
+- `--kind` and `--output-dir` work with full releases, `--no-bump`, and `--build-only`.
+- `--bump` and `--no-bump` are full-release options; choose one. If both are supplied, `--no-bump` currently takes precedence.
+- `--allow-dirty` affects only the full-release worktree check. `--build-only` never checks the worktree and ignores `--allow-dirty`.
+- If `--build-only` and `--no-bump` are supplied together, only packaging runs; there is no need to combine them.
+- Without `--kind`, a full release builds only Qoder; `--build-only` builds both Qoder and Cursor.
+
+### Full Release Process
+
+1. Record the feature or fix under `Unreleased` in `CHANGELOG.md`, then commit and push the current changes so the worktree is clean.
+2. Run `python scripts/release.py`, or select `--bump minor` or `--bump major` for the change type.
+3. Using `.qoder-plugin/plugin.json` as the version source, the script synchronizes `.cursor-plugin/plugin.json`, `PLUGIN_VERSION` in `scripts/_plugin_common.py`, `INSTALLER_VERSION` in `install.sh`, both GUIDE version examples, old version assertions in tests, and CHANGELOG.
+4. `Unreleased` entries move under a new version heading dated with the current day. The script then runs shell syntax checks, regression tests, Ruff, Pyright, and Qoder plugin validation.
+5. It builds deterministic ZIP archives and SHA-256 files, then verifies the top-level host manifest, plugin name, version, safe paths, checksum, and the 20 MB Qoder archive limit.
+6. A failed check or interruption rolls back this run's version-file changes. Errors exit with code `2`; interruption exits with code `130`.
+
+### Examples
+
+```bash
+# Show every option
+python scripts/release.py --help
+
+# Fix release: increment patch and build the Qoder archive
+python scripts/release.py
+
+# Feature release: increment minor and build both host archives
+python scripts/release.py --bump minor --kind all
+
+# Incompatible change release: increment major
+python scripts/release.py --bump major
+
+# Fully validate and build the current Qoder version without a bump
+python scripts/release.py --no-bump
+
+# Allow uncommitted changes during development
+python scripts/release.py --allow-dirty --bump patch
+
+# Maintenance or CI: build both hosts without a version bump
+python scripts/release.py --build-only
+
+# Build only the current Cursor archive into a custom directory
+python scripts/release.py --build-only --kind cursor --output-dir artifacts
+```
+
+### Output Files
+
+Output defaults to `dist/`. A full release builds only Qoder by default; `--kind all` or the default `--build-only` mode generates both hosts:
+
+```text
+dist/taskpilot-qoder-<version>.zip
+dist/taskpilot-qoder-<version>.zip.sha256
+dist/taskpilot-cursor-<version>.zip
+dist/taskpilot-cursor-<version>.zip.sha256
+```
+
+Archives exclude `release.py`, tests, `.git`, `.github`, caches, environment files, and common secret files. Qoder and Cursor archives each contain only their own top-level host manifest.
+
+### After a Release
+
+On success, the script updates version-related files and creates local archives. It **does not commit, push, create tags, or upload artifacts**. Review `git diff` and the archives, then follow the project's commit and push rules. Create and push a formal tag separately if needed.
+
+Exit code `0` means success, `2` means an argument or release error, and `130` means interruption. Failure rollback covers this run's version-file changes; it does not delete archives already written to the output directory.
+
+### Common Release Problems
+
+**`Unreleased` has no publishable content?**
+
+Add the current changes. If you only need a maintenance build, use `--build-only` instead of a full release.
+
+**The worktree is not clean?**
+
+Commit and push the current changes, or explicitly use `--allow-dirty` during development.
+
+**Why does a Cursor-only build still require the Qoder CLI?**
+
+Every full release runs Qoder plugin validation. To create only a Cursor archive, use `--build-only --kind cursor`.
+
+**What is the difference between `--no-bump` and `--build-only`?**
+
+`--no-bump` runs all release checks, including Qoder validation. `--build-only` checks version consistency and packages the current version, making it suitable for maintenance and CI.
+
 ## FAQ
 
 **Why reload after installation?**

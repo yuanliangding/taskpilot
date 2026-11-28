@@ -118,6 +118,8 @@ python scripts/release.py --build-only
 python scripts/release.py --allow-dirty
 ```
 
+全部参数、默认值、参数组合、发布前提和产物说明见 [发布与维护打包](GUIDE.md#发布与维护打包)。
+
 ## 了解更多
 
 - [使用详解](GUIDE.md)：工作原理、完整命令、任务格式、路由、失败恢复与常见问题。

@@ -351,21 +351,60 @@ def find_qoder() -> str:
     raise ReleaseError("未找到 qoder-cn、qoder 或 qodercli CLI")
 
 
+def create_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="完整发布校验并生成 TaskPilot 插件 ZIP，或仅构建当前版本发布包",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "运行模式：\n"
+            "  python scripts/release.py                 完整发布，默认递增 patch，构建 Qoder 包\n"
+            "  python scripts/release.py --no-bump       完整验证当前版本，不递增版本\n"
+            "  python scripts/release.py --build-only   仅打包，默认构建 Qoder 和 Cursor 双包\n\n"
+            "参数组合：\n"
+            "  --build-only 不能与 --bump 同用；如同时提供 --bump 和 --no-bump，则以 --no-bump 为准。\n"
+            "  --allow-dirty 只影响完整发布；--build-only 不检查工作区。\n\n"
+            "退出码：0 成功，2 参数或发布错误，130 用户中断。完整发布失败时会回滚版本文件变更。"
+        ),
+    )
+    parser.add_argument(
+        "--kind",
+        choices=("qoder", "cursor", "all"),
+        default=None,
+        help="选择构建宿主；完整发布默认 qoder，--build-only 默认 all",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=ROOT / "dist",
+        metavar="PATH",
+        help="ZIP 和 .zip.sha256 输出目录，默认 dist/；相对路径按当前工作目录解析",
+    )
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="允许在未提交工作区上运行完整发布校验；不会暂存、提交或清理改动",
+    )
+    parser.add_argument(
+        "--bump",
+        choices=("patch", "minor", "major"),
+        default=None,
+        help="完整发布时递增版本，默认 patch；不能与 --build-only 同用",
+    )
+    parser.add_argument(
+        "--no-bump",
+        action="store_true",
+        help="完整验证并构建当前版本，不递增版本；仍要求正式 CHANGELOG 且 Unreleased 为空",
+    )
+    parser.add_argument(
+        "--build-only",
+        action="store_true",
+        help="仅校验版本一致性、构建并验证当前版本包；不执行发布检查，不能与 --bump 同用",
+    )
+    return parser
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="完成 TaskPilot 发布检查并生成插件 ZIP")
-    parser.add_argument("--kind", choices=("qoder", "cursor", "all"), default=None)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
-    parser.add_argument("--allow-dirty", action="store_true", help="允许在未提交工作区上开发校验")
-    parser.add_argument(
-        "--bump", choices=("patch", "minor", "major"), default=None,
-        help="完整发布时递增版本，默认 patch",
-    )
-    parser.add_argument("--no-bump", action="store_true", help="完整发布仅验证当前版本，不递增版本号")
-    parser.add_argument(
-        "--build-only", action="store_true",
-        help="仅构建并验证当前版本发布包，不递增版本或执行发布检查",
-    )
-    args = parser.parse_args()
+    args = create_parser().parse_args()
     kind = args.kind or ("all" if args.build_only else "qoder")
     kinds = ("qoder", "cursor") if kind == "all" else (kind,)
 

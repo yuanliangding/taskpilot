@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 import zipfile
 from datetime import date
@@ -19,6 +20,50 @@ assert SPEC is not None and SPEC.loader is not None
 release = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = release
 SPEC.loader.exec_module(release)
+
+RELEASE_OPTIONS = {
+    "--help",
+    "--kind",
+    "--output-dir",
+    "--allow-dirty",
+    "--bump",
+    "--no-bump",
+    "--build-only",
+}
+
+
+def test_release_help_lists_every_option() -> None:
+    help_text = release.create_parser().format_help()
+
+    assert set(re.findall(r"--[a-z][a-z-]*", help_text)) == RELEASE_OPTIONS
+    assert "--kind {qoder,cursor,all}" in help_text
+    assert "--output-dir PATH" in help_text
+    assert "--bump {patch,minor,major}" in help_text
+    assert "完整发布默认 qoder" in help_text
+    assert "--build-only 默认 all" in help_text
+
+
+@pytest.mark.parametrize(
+    ("relative", "heading"),
+    [("GUIDE.md", "参数说明"), ("GUIDE.en.md", "Options")],
+)
+def test_release_options_have_dedicated_guide_sections(relative: str, heading: str) -> None:
+    content = (ROOT / relative).read_text(encoding="utf-8")
+    matches = re.findall(
+        rf"^### {re.escape(heading)}\r?\n(.*?)(?=^### |\Z)",
+        content,
+        re.MULTILINE | re.DOTALL,
+    )
+
+    assert len(matches) == 1
+    section = matches[0]
+    option_cells = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    documented = {
+        option
+        for cell in option_cells
+        for option in re.findall(r"`(--[a-z][a-z-]*)", cell)
+    }
+    assert RELEASE_OPTIONS <= documented
 
 
 def write_metadata(root: Path, version: str = VERSION) -> None:
