@@ -812,7 +812,14 @@ def _session_workspace(directory: Path, session: dict[str, Any]) -> tuple[Path, 
     repository_text = session.get("repository")
     workspace_text = session.get("workspace")
     branch = session.get("branch")
-    if not all(isinstance(value, str) and value for value in (repository_text, workspace_text, branch)):
+    if (
+        not isinstance(repository_text, str)
+        or not repository_text
+        or not isinstance(workspace_text, str)
+        or not workspace_text
+        or not isinstance(branch, str)
+        or not branch
+    ):
         raise TaskPilotError("session.invalid", "隔离会话缺少工作区记录，请人工检查", 3)
     repository_root = Path(os.path.abspath(repository_text))
     workspace = Path(os.path.abspath(workspace_text))
