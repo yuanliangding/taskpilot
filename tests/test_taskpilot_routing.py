@@ -603,17 +603,22 @@ class TestRoutingLifecycle:
         alpha = clone(queue, "alpha", tmp_path)
         activate(alpha, monkeypatch, "alpha")
         monkeypatch.setattr(core, "current_time", lambda: datetime.fromisoformat("2026-11-27T17:59:00+08:00"))
-        monkeypatch.setattr(core.time, "monotonic", lambda: 0.0)
+        clock = [0.0]
         sleeps: list[float] = []
+        monkeypatch.setattr(core.time, "monotonic", lambda: clock[0])
 
-        def stop_after_sleep(seconds: float) -> None:
+        def advance_clock(seconds: float) -> None:
             sleeps.append(seconds)
-            raise StopIteration
+            clock[0] += seconds
+            if clock[0] >= 60:
+                raise StopIteration
 
-        monkeypatch.setattr(core.time, "sleep", stop_after_sleep)
+        monkeypatch.setattr(core.time, "sleep", advance_clock)
         with pytest.raises(StopIteration):
             core.wait_for_tasks(args(alpha, "wait", minutes=2))
-        assert sleeps == [60]
+        assert sleeps
+        assert set(sleeps) == {core.LOCAL_STOP_INTERVAL}
+        assert sum(sleeps) == pytest.approx(60)
 
     def test_custom_paths_create_sidecars_and_ignored_sidecars_are_rejected(self, tmp_path: Path) -> None:
         git(tmp_path, "init")
