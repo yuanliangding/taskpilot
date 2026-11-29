@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import uuid
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from task_control import RuntimeRegistry, new_run_id, runtime_status  # noqa: E402
 from task_routing import (  # noqa: E402
     RoutingConfig,
     RoutingError,
@@ -795,10 +797,12 @@ def load_session(directory: Path, *, require_active: bool = True) -> dict[str, A
     return data
 
 
-def require_session(directory: Path) -> dict[str, Any]:
+def require_session(directory: Path, run_id: str | None = None) -> dict[str, Any]:
     session = load_session(directory)
     if not (directory / "runner.lock").exists():
         raise TaskPilotError("session.inactive", "TaskPilot 尚未激活")
+    if run_id is not None and session.get("run_id") != run_id:
+        raise TaskPilotError("session.stale", "TaskPilot 会话已更新，旧循环不得继续操作", 4)
     return session
 
 
@@ -945,7 +949,10 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
     common_dir = git.common_dir()
     directory = state_dir(root, git)
     lock = directory / "runner.lock"
-    managed = [directory / name for name in ("hook.sha256", "runner.lock", "session.json")]
+    managed = [
+        directory / name
+        for name in ("hook.sha256", "runner.lock", "runtime.json", "session.json")
+    ]
     temporary = sorted(directory.glob("state-index-*")) if directory.is_dir() else []
     if _path_crosses_symlink(directory, common_dir) or any(
         path.is_symlink() for path in [*managed, *temporary]
@@ -1154,6 +1161,7 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     project = _project(args)
     config = project.config
     git = project.git
+    session = project.session
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
     counts = _queue_counts(tasks, rows)
@@ -1164,6 +1172,9 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     )
     stop_ref = (
         upstream if not project.isolated and config.isolation == "worktree" and upstream else "HEAD"
+    )
+    runtime = runtime_status(
+        project.directory, session.get("run_id") if session is not None else None
     )
     return _workspace_result(project, {
         "result": "status",
@@ -1176,6 +1187,9 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
         "clean": str(git.clean()).lower(),
         "user_worktree_clean": str(project.main_git.clean()).lower(),
         "stopped": str(git.stop_signal(stop_ref) == "stop").lower(),
+        "run_id": session.get("run_id", "-") if session is not None else "-",
+        "runner_state": runtime["state"],
+        **{key: value for key, value in runtime.items() if key != "state"},
         "current": current,
         "total": len(tasks),
         **counts,
@@ -1184,7 +1198,7 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
 
 def _create_isolated_session(
     root: Path, config: Config, git: Git, directory: Path, executor: str,
-    routing: RoutingConfig,
+    routing: RoutingConfig, run_id: str,
 ) -> dict[str, Any]:
     """Create a private branch from the fetched remote, never from the user's HEAD."""
     upstream = git.require_upstream(config)
@@ -1228,7 +1242,7 @@ def _create_isolated_session(
         return {
             "version": 2, "active": True, "isolation": "worktree",
             "repository": str(root), "workspace": str(workspace), "branch": branch,
-            "upstream": upstream, "executor": executor, "claims": {},
+            "upstream": upstream, "executor": executor, "run_id": run_id, "claims": {},
             "profile": routing.profile.name, "profile_digest": routing.profile_digest,
         }
     except Exception:
@@ -1260,6 +1274,9 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
             raise TaskPilotError("session.locked", "已有锁但会话不可恢复，请人工检查", 4) from exc
         session = project.session
         assert session is not None
+        if not isinstance(session.get("run_id"), str) or not session["run_id"]:
+            session["run_id"] = new_run_id()
+            save_session(directory, session)
         project.git.require_ready(allow_dirty=True)
         _require_trackable(project.config, project.git)
         _require_managed_clean(project.config, project.git)
@@ -1291,8 +1308,10 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
             install_hook(project.root, project.git, script, directory)
         return _workspace_result(project, {
             "result": "active", "branch": project.git.branch(), "resumed": "true",
+            "run_id": session["run_id"],
         })
     executor = executor_id()
+    run_id = new_run_id()
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
@@ -1303,7 +1322,9 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
             stream.write(executor)
         if config.isolation == "worktree":
             routing = _load_routing(config, parse_tasks(config.tasks))
-            session = _create_isolated_session(root, config, git, directory, executor, routing)
+            session = _create_isolated_session(
+                root, config, git, directory, executor, routing, run_id
+            )
             save_session(directory, session)
             project = _project(args, require_active=True)
         else:
@@ -1313,7 +1334,7 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
             hook_installed = True
             save_session(directory, {
                 "version": 2, "active": True, "isolation": "in-place",
-                "executor": executor, "claims": {},
+                "executor": executor, "run_id": run_id, "claims": {},
                 "profile": routing.profile.name, "profile_digest": routing.profile_digest,
             })
             project = _project(args, require_active=True)
@@ -1323,7 +1344,9 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
             hook_path(root, git).unlink(missing_ok=True)
             (directory / "hook.sha256").unlink(missing_ok=True)
         raise
-    return _workspace_result(project, {"result": "active", "branch": project.git.branch()})
+    return _workspace_result(project, {
+        "result": "active", "branch": project.git.branch(), "run_id": run_id,
+    })
 
 
 def deactivate(args: argparse.Namespace) -> dict[str, Any]:
@@ -1736,7 +1759,12 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
     config = project.config
     git = project.git
     directory = project.directory
-    session = require_session(directory)
+    session = require_session(directory, getattr(args, "run_id", None))
+    run_id = session.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        run_id = new_run_id()
+        session["run_id"] = run_id
+        save_session(directory, session)
     upstream = git.require_upstream(config)
     until_task = bool(getattr(args, "until_task", False))
     minutes_option = getattr(args, "minutes", None)
@@ -1746,27 +1774,47 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
     if not until_task and not 1 <= minutes <= 720:
         raise TaskPilotError("wait.minutes", "minutes 必须是 1..720 的整数")
     deadline = None if until_task else time.monotonic() + minutes * 60
-    while True:
-        _require_managed_clean(config, git)
-        git.run("fetch", config.remote)
-        if git.stop_signal(upstream) == "stop":
-            return {"result": "stopped"}
-        git.pull(allow_dirty=True)
-        tasks = parse_tasks(config.tasks)
-        rows = _rows_for(tasks, parse_status(config.status))
-        routing = _routing_for_session(config, tasks, session)
-        pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
-        if until_task and pending is not None:
-            result = _idle_result(tasks, rows, **routing_info)
-            result["result"] = "ready"
-            return result
-        remaining = None if deadline is None else deadline - time.monotonic()
-        if remaining is not None and remaining <= 0:
-            return _idle_result(tasks, rows, minutes=minutes)
-        delay = min(config.poll_seconds, routing_info.get("next_retry_after", config.poll_seconds))
-        if remaining is not None:
-            delay = min(delay, remaining)
-        time.sleep(max(1, delay))
+    registry = RuntimeRegistry(directory, run_id)
+    if not registry.register():
+        raise TaskPilotError("runner.active", "另一等待进程已注册，拒绝重复运行", 4)
+    heartbeat_stop = threading.Event()
+
+    def heartbeat() -> None:
+        while not heartbeat_stop.wait(5):
+            if not registry.heartbeat("active"):
+                return
+
+    heartbeat_thread = threading.Thread(target=heartbeat, name="taskpilot-heartbeat", daemon=True)
+    heartbeat_thread.start()
+    try:
+        while True:
+            require_session(directory, run_id)
+            registry.heartbeat("polling")
+            _require_managed_clean(config, git)
+            git.run("fetch", config.remote, timeout=config.git_timeout_seconds)
+            if git.stop_signal(upstream) == "stop":
+                return {"result": "stopped"}
+            git.pull(allow_dirty=True, timeout=config.git_timeout_seconds)
+            tasks = parse_tasks(config.tasks)
+            rows = _rows_for(tasks, parse_status(config.status))
+            routing = _routing_for_session(config, tasks, session)
+            pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
+            if until_task and pending is not None:
+                result = _idle_result(tasks, rows, **routing_info)
+                result["result"] = "ready"
+                return result
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return _idle_result(tasks, rows, minutes=minutes)
+            delay = min(config.poll_seconds, routing_info.get("next_retry_after", config.poll_seconds))
+            if remaining is not None:
+                delay = min(delay, remaining)
+            registry.heartbeat("sleeping")
+            time.sleep(max(1, delay))
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=2)
+        registry.unregister()
 
 
 def run_hook() -> int:
@@ -1810,6 +1858,7 @@ def parser() -> argparse.ArgumentParser:
     ):
         command = sub.add_parser(name)
         command.add_argument("--repo", help="Git 仓库根；默认当前目录")
+        command.add_argument("--run-id", help="限定只能操作指定 TaskPilot 运行会话")
         if name == "cleanup":
             command.add_argument("--dry-run", action="store_true")
         if name == "init":

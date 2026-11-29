@@ -377,6 +377,10 @@ class TestFormats:
     def test_cleanup_dry_run_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["cleanup", "--dry-run"]).dry_run is True
 
+    def test_run_id_flag_is_parsed(self) -> None:
+        parsed = core.parser().parse_args(["wait", "--run-id", "run-1", "--until-task"])
+        assert parsed.run_id == "run-1"
+
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
@@ -1438,6 +1442,15 @@ class TestLifecycle:
         monkeypatch.setattr(core.time, "monotonic", lambda: next(clock))
         monkeypatch.setattr(core.time, "sleep", lambda _seconds: None)
         assert core.wait_for_tasks(args(repo, "wait", minutes=1))["result"] == "stopped"
+
+    def test_activate_returns_stable_run_id(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        first = core.activate(args(repo, "activate"))
+        second = core.activate(args(repo, "activate"))
+
+        assert first["run_id"] == second["run_id"]
+        directory = core.state_dir(repo, core.Git(repo))
+        assert core.load_session(directory)["run_id"] == first["run_id"]
 
     def test_activate_resumes_persistent_session(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
