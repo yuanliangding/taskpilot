@@ -76,7 +76,6 @@ SHA-256=7467a39fdb87f68a11fb3fcfb1f0ab6d6e17c6bc2b9cc04afb93853e19d321f4
 
 **截图证据**
 
-<!-- SCREENSHOT_PLACEHOLDER: screenshots/01-plugin-validation.png -->
 ![Qoder 插件校验结果](screenshots/01-plugin-validation.png)
 
 ### 4.2 Qoder 插件校验、隔离安装、资源识别与卸载
@@ -115,7 +114,6 @@ enabled = true
 
 **截图证据**
 
-<!-- SCREENSHOT_PLACEHOLDER: screenshots/02-plugin-installed.png -->
 ![Qoder 插件安装结果](screenshots/02-plugin-installed.png)
 
 ### 4.3 Skill 自然语言触发与未初始化只读行为
@@ -152,7 +150,6 @@ error.code=config.missing message=缺少配置：taskpilot/config.toml
 
 **截图证据**
 
-<!-- SCREENSHOT_PLACEHOLDER: screenshots/03-skill-status-uninitialized.png -->
 ![Skill 未初始化状态结果](screenshots/03-skill-status-uninitialized.png)
 
 ### 4.4 核心队列、路由、安装与 worktree 安全回归
@@ -184,7 +181,6 @@ reason = worktree.dirty / worktree.unpublished
 
 **截图证据**
 
-<!-- SCREENSHOT_PLACEHOLDER: screenshots/04-task-execution-result.png -->
 ![TaskPilot 任务执行结果](screenshots/04-task-execution-result.png)
 
 ### 4.5 静态检查与插件校验
