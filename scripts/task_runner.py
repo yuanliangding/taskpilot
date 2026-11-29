@@ -39,6 +39,7 @@ from task_control import (  # noqa: E402
     read_stop_request,
     request_stop,
     runtime_status,
+    terminate_runtime,
 )
 from task_routing import (  # noqa: E402
     RoutingConfig,
@@ -1432,6 +1433,15 @@ def stop_project(args: argparse.Namespace) -> dict[str, Any]:
     project = _project(args)
     run_id = _control_run_id(project, args)
     request = request_stop(project.directory, run_id, "stop") if run_id is not None else None
+    force = bool(getattr(args, "force", False))
+    force_result: dict[str, Any] | None = None
+    if force:
+        if run_id is None:
+            force_result = {"result": "not-running", "reason": "session.inactive"}
+        else:
+            force_result = terminate_runtime(project.directory, run_id)
+            if force_result["result"] == "terminated" and request is not None:
+                acknowledge_stop(project.directory, request, result="terminated")
     apply_local = project.isolated or project.config.isolation == "in-place"
     result = project.git.publish_signal(project.config, STOP, apply_local=apply_local)
     if request is not None:
@@ -1440,6 +1450,14 @@ def stop_project(args: argparse.Namespace) -> dict[str, Any]:
         })
     else:
         result["local_requested"] = "false"
+    if force_result is not None:
+        result["force_result"] = force_result["result"]
+        for key in ("reason", "pid"):
+            if key in force_result:
+                result[f"force_{key}"] = force_result[key]
+        if force_result["result"] in ("failed", "refused"):
+            reason = force_result.get("reason", "unknown")
+            raise TaskPilotError("runner.force_failed", f"强制停止失败：{reason}", 3)
     return result
 
 
@@ -1929,6 +1947,8 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--run-id", help="限定只能操作指定 TaskPilot 运行会话")
         if name == "cleanup":
             command.add_argument("--dry-run", action="store_true")
+        if name == "stop":
+            command.add_argument("--force", action="store_true", help="强制终止已注册的 TaskPilot wait 进程")
         if name == "init":
             command.add_argument("--tasks", default=DEFAULT_TASKS)
             command.add_argument("--status", default=DEFAULT_STATUS)

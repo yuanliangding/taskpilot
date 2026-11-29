@@ -192,6 +192,12 @@ def runtime_status(
     pid = runtime.get("pid")
     if type(pid) is not int:
         return {"state": "invalid", "run_id": runtime.get("run_id", "-")}
+    if runtime.get("terminated") is True:
+        return {
+            "state": "stopped", "run_id": runtime.get("run_id", "-"), "pid": pid,
+            "phase": runtime.get("phase", "-"),
+            "terminated_at": runtime.get("terminated_at", "-"),
+        }
     if not same_process(runtime.get("identity"), pid):
         return {
             "state": "unverified" if process_exists(pid) else "stopped",
@@ -418,6 +424,16 @@ def terminate_runtime(directory: Path, run_id: str, *, timeout: float = 5) -> di
             time.sleep(0.05)
     if same_process(runtime.get("identity"), pid):
         return {"result": "failed", "reason": "process.still_running", "pid": pid}
+    current = read_json(directory / RUNTIME_FILE)
+    if current is not None and all(
+        current.get(key) == runtime.get(key) for key in ("run_id", "pid", "identity")
+    ):
+        current["terminated"] = True
+        current["terminated_at"] = utc_now()
+        try:
+            atomic_write_json(directory / RUNTIME_FILE, current)
+        except OSError:
+            pass
     return {"result": "terminated", "pid": pid}
 
 

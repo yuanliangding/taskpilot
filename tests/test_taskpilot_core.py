@@ -389,6 +389,9 @@ class TestFormats:
         parsed = core.parser().parse_args(["wait", "--run-id", "run-1", "--until-task"])
         assert parsed.run_id == "run-1"
 
+    def test_stop_force_flag_is_parsed(self) -> None:
+        assert core.parser().parse_args(["stop", "--force"]).force is True
+
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
@@ -1323,6 +1326,88 @@ class TestLifecycle:
 
         assert observed and observed[0]["mode"] == "stop"
         assert result["stop_request_id"] == observed[0]["request_id"]
+
+    def test_force_stop_terminates_registered_wait_process(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        script = (
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+            "from task_control import RuntimeRegistry\n"
+            "registry = RuntimeRegistry(Path(sys.argv[1]), sys.argv[2])\n"
+            "if not registry.register('sleeping'): raise SystemExit(2)\n"
+            "print('ready', flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", script, str(directory), run_id],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8",
+            creationflags=0x08000000 if os.name == "nt" else 0,
+        )
+        try:
+            deadline = time.monotonic() + 5
+            while core.runtime_status(directory, run_id)["state"] != "running":
+                if child.poll() is not None:
+                    stderr = child.stderr.read() if child.stderr is not None else ""
+                    pytest.fail(f"等待进程启动失败：{stderr}")
+                if time.monotonic() >= deadline:
+                    pytest.fail("等待进程没有注册运行身份")
+                time.sleep(0.02)
+
+            stopped = core.stop_project(args(repo, "stop", force=True))
+
+            assert stopped["force_result"] == "terminated"
+            assert stopped["force_pid"] == child.pid
+            child.wait(timeout=5)
+            assert child.returncode != 0
+            assert core.Git(remote).stop_signal("main") == "stop"
+            status = core.status_project(args(repo, "status"))
+            assert status["runner_state"] == "stopped"
+            assert status["stop_ack"] == "terminated"
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+    def test_force_stop_reports_safety_refusal(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        published = []
+
+        def refuse(_directory, _run_id):
+            return {"result": "refused", "reason": "runtime.not_owned"}
+
+        def publish(_self, _config, _signal, *, apply_local=True):
+            published.append(_signal)
+            return {"result": "stopped", "signal": "stop", "local_applied": "true"}
+
+        monkeypatch.setattr(core, "terminate_runtime", refuse)
+        monkeypatch.setattr(core.Git, "publish_signal", publish)
+
+        with pytest.raises(core.TaskPilotError) as error:
+            core.stop_project(args(repo, "stop", force=True))
+
+        assert error.value.code == "runner.force_failed"
+        assert "runtime.not_owned" in error.value.message
+        assert published == [core.STOP]
+
+    def test_force_stop_without_active_session_still_publishes_signal(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+
+        stopped = core.stop_project(args(repo, "stop", force=True))
+
+        assert stopped["force_result"] == "not-running"
+        assert stopped["force_reason"] == "session.inactive"
+        assert stopped["local_requested"] == "false"
+        assert core.Git(remote).stop_signal("main") == "stop"
 
     def test_stop_rejects_another_session_generation(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)

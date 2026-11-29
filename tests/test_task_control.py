@@ -137,6 +137,7 @@ def test_force_stop_terminates_verified_wait_process(tmp_path: Path) -> None:
 
         assert result["result"] == "terminated"
         assert result["pid"] == child.pid
+        assert control.runtime_status(tmp_path, "run-child")["state"] == "stopped"
         child.wait(timeout=5)
         assert child.returncode != 0
     finally:
