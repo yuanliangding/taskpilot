@@ -9,4 +9,4 @@
 | `05-skill-status.txt` | Skill 未初始化状态输出 |
 | `06-worktree-safety.txt` | worktree 安全保护测试结果 |
 
-以上内容同时收录在 `self-test-report.md` 和 `self-test-report.docx` 的测试用例及附录中。
+以上内容同时收录在 `self-test-report.md` 的测试用例及附录中。
