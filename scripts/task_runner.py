@@ -81,6 +81,7 @@ class Config:
     routing: Path
     remote: str
     isolation: str
+    git_timeout_seconds: int
     idle_minutes: int
     poll_seconds: int
 
@@ -112,6 +113,9 @@ class Config:
         isolation = git.get("isolation", "in-place")
         if isolation not in ("in-place", "worktree"):
             raise TaskPilotError("config.isolation", "git.isolation 必须是 in-place 或 worktree")
+        git_timeout = git.get("timeout_seconds", 30)
+        if type(git_timeout) is not int or not 5 <= git_timeout <= 600:
+            raise TaskPilotError("config.git_timeout", "git.timeout_seconds 必须是 5..600 的整数")
         idle = loop.get("idle_minutes", 10)
         poll = loop.get("poll_seconds", 60)
         if type(idle) is not int or not 1 <= idle <= 720:
@@ -121,7 +125,10 @@ class Config:
         for key in ("require_clean_worktree", "require_task_commit"):
             if policy.get(key) is not True:
                 raise TaskPilotError("config.policy", f"{key} 必须为 true")
-        return cls(root, path, tasks, status, agents, routing, remote, isolation, idle, poll)
+        return cls(
+            root, path, tasks, status, agents, routing, remote, isolation,
+            git_timeout, idle, poll,
+        )
 
 
 def _managed_paths(config: Config, git: Git) -> list[Path]:
@@ -475,13 +482,19 @@ class Git:
 
     def run(
         self, *args: str, check: bool = True, env: dict[str, str] | None = None,
-        strip: bool = True, input_text: str | None = None
+        strip: bool = True, input_text: str | None = None, timeout: float | None = None
     ) -> str:
-        process = subprocess.run(
-            ["git", "-C", str(self.root), *args],
-            input=input_text.encode("utf-8") if input_text is not None else None,
-            capture_output=True, text=False, env={**os.environ, **(env or {})}, check=False,
-        )
+        try:
+            process = subprocess.run(
+                ["git", "-C", str(self.root), *args],
+                input=input_text.encode("utf-8") if input_text is not None else None,
+                capture_output=True, text=False, env={**os.environ, **(env or {})}, check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise TaskPilotError(
+                "git.timeout", f"Git 操作超时：{args[0]}（{timeout:g} 秒）", 3
+            ) from exc
         stdout = process.stdout.decode("utf-8", errors="replace")
         stderr = process.stderr.decode("utf-8", errors="replace")
         if check and process.returncode:
@@ -554,10 +567,10 @@ class Git:
             )
         return upstream
 
-    def pull(self, *, allow_dirty: bool = False) -> None:
+    def pull(self, *, allow_dirty: bool = False, timeout: float | None = None) -> None:
         if not allow_dirty:
             self.require_clean()
-            self.run("pull", "--rebase", "--no-autostash")
+            self.run("pull", "--rebase", "--no-autostash", timeout=timeout)
             return
         upstream = self.run(
             "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False
@@ -575,14 +588,16 @@ class Git:
                     3,
                 )
         self.require_clean()
-        self.run("pull", "--rebase", "--no-autostash")
+        self.run("pull", "--rebase", "--no-autostash", timeout=timeout)
 
-    def sync(self, config: Config, *, allow_dirty: bool = False) -> None:
+    def sync(
+        self, config: Config, *, allow_dirty: bool = False, timeout: float | None = None
+    ) -> None:
         self.require_upstream(config)
         if not allow_dirty:
             self.require_clean()
-        self.run("fetch", config.remote)
-        self.pull(allow_dirty=allow_dirty)
+        self.run("fetch", config.remote, timeout=timeout)
+        self.pull(allow_dirty=allow_dirty, timeout=timeout)
 
     def upstream_branch(self, config: Config) -> str:
         upstream = self.require_upstream(config)

@@ -9,6 +9,8 @@ status = "taskpilot/status.md"
 remote = "origin"
 # worktree isolates TaskPilot in a private linked worktree; in-place keeps legacy behavior.
 isolation = "worktree"
+# Maximum seconds allowed for one Git subprocess.
+timeout_seconds = 30
 
 [loop]
 idle_minutes = 10

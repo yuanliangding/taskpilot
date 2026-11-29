@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -379,6 +380,51 @@ class TestFormats:
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
+
+
+class TestGitTimeouts:
+    @pytest.mark.parametrize("value", [0, 4, 601, True, "30"])
+    def test_config_rejects_invalid_git_timeout(self, tmp_path: Path, value: object) -> None:
+        git(tmp_path, "init")
+        template = (ROOT / "templates" / "taskpilot.toml").read_text(encoding="utf-8")
+        config_path = tmp_path / core.DEFAULT_CONFIG
+        config_path.parent.mkdir()
+        config_path.write_text(
+            template.replace("timeout_seconds = 30", f"timeout_seconds = {json.dumps(value)}"),
+            encoding="utf-8",
+        )
+
+        with pytest.raises(core.TaskPilotError, match="timeout_seconds") as caught:
+            core.Config.load(tmp_path)
+
+        assert caught.value.code == "config.git_timeout"
+
+    def test_git_timeout_has_stable_error(self, tmp_path: Path, monkeypatch) -> None:
+        def timeout(*_args: object, **_kwargs: object) -> None:
+            raise subprocess.TimeoutExpired("git", 0.01)
+
+        monkeypatch.setattr(core.subprocess, "run", timeout)
+
+        with pytest.raises(core.TaskPilotError, match="Git 操作超时") as caught:
+            core.Git(tmp_path).run("fetch", "origin", timeout=0.01)
+
+        assert caught.value.code == "git.timeout"
+        assert caught.value.exit_code == 3
+
+    def test_sync_forwards_timeout(self, tmp_path: Path, monkeypatch) -> None:
+        git(tmp_path, "init")
+        core.init_project(args(tmp_path, "init"))
+        calls: list[tuple[str, float | None]] = []
+
+        def record(self: core.Git, *command: str, **kwargs: object) -> str:
+            calls.append((command[0], kwargs.get("timeout")))
+            return "origin/main" if command[0] == "rev-parse" else ""
+
+        monkeypatch.setattr(core.Git, "run", record)
+        core.Git(tmp_path).sync(core.Config.load(tmp_path), timeout=12)
+
+        assert ("fetch", 12) in calls
+        assert ("pull", 12) in calls
 
 
 class TestCleanup:
