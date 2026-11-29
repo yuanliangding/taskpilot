@@ -64,6 +64,7 @@ LEGACY_STATUS_HEADER = "任务ID | 状态 | 开始时间 | 结束时间 | 关联
 MAX_STATE_ATTEMPTS = 8
 TASK_TRAILER = "Taskpilot-Task:"
 STOP = "Taskpilot: stop"
+ABORT = "Taskpilot: abort"
 RESUME = "Taskpilot: resume"
 LOCAL_STOP_INTERVAL = 0.25
 HOOK_MARKER = "# Managed by TaskPilot; do not edit."
@@ -81,7 +82,19 @@ class TaskPilotError(Exception):
 
 
 class _StopRequested(Exception):
-    """Internal control flow for a stop signal observed during claim CAS."""
+    """Internal control flow for a halt signal observed during claim CAS."""
+
+    def __init__(self, signal: str):
+        super().__init__(signal)
+        self.signal = signal
+
+
+def _signal_result(signal: str) -> dict[str, str]:
+    aborted = signal == "abort"
+    return {
+        "result": "aborted" if aborted else "stopped",
+        "stop_mode": "git_abort" if aborted else "git",
+    }
 
 
 @dataclass(frozen=True)
@@ -688,15 +701,19 @@ class Git:
     def stop_signal(self, ref: str = "HEAD") -> str:
         history = self.run("log", "--first-parent", "--format=%B", ref, check=False, strip=False)
         for line in history.splitlines():
-            if line in (STOP, RESUME):
-                return "stop" if line == STOP else "run"
+            if line == ABORT:
+                return "abort"
+            if line == STOP:
+                return "stop"
+            if line == RESUME:
+                return "run"
         return "run"
 
     def publish_signal(
         self, config: Config, signal: str, *, apply_local: bool = True
     ) -> dict[str, Any]:
-        """Publish an exact stop/resume trailer without touching the worktree."""
-        if signal not in (STOP, RESUME):
+        """Publish an exact stop/abort/resume trailer without touching the worktree."""
+        if signal not in (STOP, ABORT, RESUME):
             raise TaskPilotError("signal.invalid", "未知的 TaskPilot 控制信号")
         self.require_ready(allow_dirty=True)
         upstream = self.require_upstream(config)
@@ -710,8 +727,12 @@ class Git:
                 raise TaskPilotError(
                     "git.local_diverged", "工作区有改动且本地分支与远端不一致；请先完成或保存改动", 3
                 )
-        desired = "stop" if signal == STOP else "run"
-        message = "chore(tasks): 暂停自动执行" if signal == STOP else "chore(tasks): 恢复自动执行"
+        desired = "run" if signal == RESUME else "stop" if signal == STOP else "abort"
+        message = {
+            STOP: "chore(tasks): 暂停自动执行",
+            ABORT: "chore(tasks): 中止自动执行",
+            RESUME: "chore(tasks): 恢复自动执行",
+        }[signal]
         for _attempt in range(MAX_STATE_ATTEMPTS):
             base = self.run("rev-parse", upstream)
             if self.stop_signal(upstream) == desired:
@@ -737,7 +758,7 @@ class Git:
             if clean and apply_local:
                 self.pull()
             return {
-                "result": "stopped" if signal == STOP else "resumed",
+                "result": {STOP: "stopped", ABORT: "aborted", RESUME: "resumed"}[signal],
                 "signal": desired, "commit": self.run("rev-parse", "--short", commit),
                 "local_applied": str(clean and apply_local).lower(),
             }
@@ -1189,7 +1210,8 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     )
     run_id = session.get("run_id") if session is not None else None
     runtime = runtime_status(project.directory, run_id)
-    control = control_status(project.directory, run_id)
+    stop_control = control_status(project.directory, run_id)
+    signal = git.stop_signal(stop_ref)
     return _workspace_result(project, {
         "result": "status",
         "tasks": config.tasks.relative_to(project.root).as_posix(),
@@ -1200,11 +1222,12 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
         "branch": branch,
         "clean": str(git.clean()).lower(),
         "user_worktree_clean": str(project.main_git.clean()).lower(),
-        "stopped": str(git.stop_signal(stop_ref) == "stop").lower(),
+        "stopped": str(signal in ("stop", "abort")).lower(),
+        "control_signal": signal,
         "run_id": run_id if run_id is not None else "-",
         "runner_state": runtime["state"],
         **{key: value for key, value in runtime.items() if key != "state"},
-        **control,
+        **stop_control,
         "current": current,
         "total": len(tasks),
         **counts,
@@ -1461,6 +1484,21 @@ def stop_project(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def abort_project(args: argparse.Namespace) -> dict[str, Any]:
+    project = _project(args)
+    run_id = _control_run_id(project, args)
+    request = request_stop(project.directory, run_id, "abort") if run_id is not None else None
+    apply_local = project.isolated or project.config.isolation == "in-place"
+    result = project.git.publish_signal(project.config, ABORT, apply_local=apply_local)
+    if request is not None:
+        result.update({
+            "local_requested": "true", "stop_request_id": request["request_id"],
+        })
+    else:
+        result["local_requested"] = "false"
+    return result
+
+
 def resume_project(args: argparse.Namespace) -> dict[str, Any]:
     project = _project(args)
     run_id = _control_run_id(project, args)
@@ -1517,8 +1555,9 @@ def _claim_task(
     profile_digest = routing.profile_digest if routing is not None else None
     for _attempt in range(MAX_STATE_ATTEMPTS):
         git.sync(config, allow_dirty=True)
-        if git.stop_signal() == "stop":
-            raise _StopRequested
+        signal = git.stop_signal()
+        if signal != "run":
+            raise _StopRequested(signal)
         tasks = parse_tasks(config.tasks)
         current_task = next((item for item in tasks if item.task_id == task.task_id), None)
         if current_task is None:
@@ -1618,15 +1657,16 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
             "result": "claimed", "task": task.task_id,
             "description": task.description, "resumed": "true",
         })
-    if git.stop_signal() == "stop":
-        return {"result": "stopped"}
+    signal = git.stop_signal()
+    if signal != "run":
+        return _signal_result(signal)
     pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
     if pending is None:
         return _idle_result(tasks, rows, **routing_info)
     try:
         claimed = _claim_task(config, git, pending, executor, routing)
-    except _StopRequested:
-        return {"result": "stopped"}
+    except _StopRequested as exc:
+        return _signal_result(exc.signal)
     if claimed is None:
         return _idle_result(tasks, rows)
     task, commit, routing_digest = claimed
@@ -1849,9 +1889,11 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
         request = read_stop_request(directory, run_id)
         if request is None:
             return None
-        acknowledge_stop(directory, request)
+        aborted = request["mode"] == "abort"
+        acknowledge_stop(directory, request, result="aborted" if aborted else "stopped")
         return {
-            "result": "stopped", "stop_mode": request["mode"],
+            "result": "aborted" if aborted else "stopped",
+            "stop_mode": request["mode"],
             "stop_request_id": request["request_id"],
         }
 
@@ -1867,8 +1909,9 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
             stopped = local_stop_result()
             if stopped is not None:
                 return stopped
-            if git.stop_signal(upstream) == "stop":
-                return {"result": "stopped", "stop_mode": "git"}
+            signal = git.stop_signal(upstream)
+            if signal != "run":
+                return _signal_result(signal)
             git.pull(allow_dirty=True, timeout=config.git_timeout_seconds)
             stopped = local_stop_result()
             if stopped is not None:
@@ -1939,7 +1982,7 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="taskpilot", description="宿主中立的 Vibe Coding 任务队列")
     sub = result.add_subparsers(dest="command", required=True)
     for name in (
-        "init", "status", "activate", "deactivate", "cleanup", "stop", "resume", "claim",
+        "init", "status", "activate", "deactivate", "cleanup", "stop", "abort", "resume", "claim",
         "complete", "fail", "release", "retry", "wait",
     ):
         command = sub.add_parser(name)
@@ -1976,7 +2019,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "init": init_project, "status": status_project, "activate": activate,
         "deactivate": deactivate, "cleanup": cleanup_project,
-        "stop": stop_project, "resume": resume_project,
+        "stop": stop_project, "abort": abort_project, "resume": resume_project,
         "claim": claim, "complete": complete,
         "fail": fail, "release": release, "retry": retry, "wait": wait_for_tasks,
     }

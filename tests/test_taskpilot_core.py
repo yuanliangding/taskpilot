@@ -392,6 +392,9 @@ class TestFormats:
     def test_stop_force_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["stop", "--force"]).force is True
 
+    def test_abort_command_is_parsed(self) -> None:
+        assert core.parser().parse_args(["abort"]).command == "abort"
+
     def test_fail_requires_reason(self) -> None:
         with pytest.raises(SystemExit):
             core.parser().parse_args(["fail", "TASK-0001"])
@@ -1285,6 +1288,29 @@ class TestLifecycle:
         )
         assert core.Git(repo).stop_signal() == "stop"
         git(repo, "commit", "--allow-empty", "-m", "chore: resume", "-m", "Taskpilot: resume")
+        assert core.Git(repo).stop_signal() == "run"
+        assert core.claim(args(repo, "claim"))["result"] == "claimed"
+        git(repo, "commit", "--allow-empty", "-m", "chore: abort", "-m", "Taskpilot: abort")
+        assert core.Git(repo).stop_signal() == "abort"
+
+    def test_core_abort_and_resume_commands(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+
+        aborted = core.abort_project(args(repo, "abort"))
+
+        assert aborted["result"] == "aborted" and aborted["signal"] == "abort"
+        assert aborted["local_requested"] == "true"
+        assert core.Git(remote).stop_signal("main") == "abort"
+        status = core.status_project(args(repo, "status"))
+        assert status["stopped"] == "true" and status["control_signal"] == "abort"
+        assert core.claim(args(repo, "claim"))["result"] == "aborted"
+        assert core.abort_project(args(repo, "abort"))["result"] == "unchanged"
+
+        resumed = core.resume_project(args(repo, "resume"))
+
+        assert resumed["result"] == "resumed"
+        assert core.Git(remote).stop_signal("main") == "run"
         assert core.claim(args(repo, "claim"))["result"] == "claimed"
 
     def test_core_stop_and_resume_commands(self, remote: Path, tmp_path: Path) -> None:
@@ -1431,7 +1457,12 @@ class TestLifecycle:
         assert partial.read_text(encoding="utf-8") == "keep me\n"
         assert core.Git(remote).stop_signal("main") == "stop"
 
-    def test_stop_between_registration_and_claim_blocks_start(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("signal", "expected"), [(core.STOP, "stopped"), (core.ABORT, "aborted")]
+    )
+    def test_halt_between_registration_and_claim_blocks_start(
+        self, remote: Path, tmp_path: Path, monkeypatch, signal: str, expected: str
+    ) -> None:
         repo = clone(remote, "worker", tmp_path)
         writer = clone(remote, "writer", tmp_path)
         activate(repo)
@@ -1441,13 +1472,13 @@ class TestLifecycle:
             commit = publish(config, git_client, rows, message)
             if message.startswith("chore(tasks): 登记"):
                 git(writer, "pull", "--rebase")
-                git(writer, "commit", "--allow-empty", "-m", "chore: pause", "-m", "Taskpilot: stop")
+                git(writer, "commit", "--allow-empty", "-m", "chore: halt", "-m", signal)
                 git(writer, "push")
             return commit
 
         monkeypatch.setattr(core, "_publish_claim", publish_then_stop)
-        assert core.claim(args(repo, "claim"))["result"] == "stopped"
-        assert core.Git(remote).stop_signal("main") == "stop"
+        assert core.claim(args(repo, "claim"))["result"] == expected
+        assert core.Git(remote).stop_signal("main") == ("abort" if signal == core.ABORT else "stop")
         assert all(row.state != "进行中" for row in status_rows(repo))
 
     def test_wait_until_task_returns_ready(self, remote: Path, tmp_path: Path) -> None:
@@ -1468,6 +1499,17 @@ class TestLifecycle:
         git(writer, "push")
 
         assert core.wait_for_tasks(args(repo, "wait", until_task=True))["result"] == "stopped"
+
+    def test_wait_until_task_detects_remote_abort(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        writer = clone(remote, "writer", tmp_path)
+        activate(repo)
+        git(writer, "commit", "--allow-empty", "-m", "chore: abort", "-m", "Taskpilot: abort")
+        git(writer, "push")
+
+        result = core.wait_for_tasks(args(repo, "wait", until_task=True))
+
+        assert result["result"] == "aborted" and result["stop_mode"] == "git_abort"
 
     def test_wait_until_task_detects_remote_task_added(
         self, remote: Path, tmp_path: Path, monkeypatch
@@ -1524,8 +1566,9 @@ class TestLifecycle:
         assert result["total"] == 2 and result["待执行"] == 1 and result["已完成"] == 1
         assert core.claim(args(repo, "claim"))["task"] == "TASK-0002"
 
+    @pytest.mark.parametrize("mode", ["stop", "abort"])
     def test_wait_responds_promptly_to_local_stop_and_acknowledges(
-        self, remote: Path, tmp_path: Path
+        self, remote: Path, tmp_path: Path, mode: str
     ) -> None:
         repo, _writer = idle_queue_with_one_completed_task(remote, tmp_path)
         directory = core.state_dir(repo, core.Git(repo))
@@ -1541,7 +1584,7 @@ class TestLifecycle:
                 if time.monotonic() >= deadline:
                     pytest.fail("等待进程没有注册运行身份")
                 time.sleep(0.01)
-            request = core.request_stop(directory, run_id, "stop")
+            request = core.request_stop(directory, run_id, mode)
             started = time.monotonic()
             result = future.result(timeout=2)
             elapsed = time.monotonic() - started
@@ -1555,10 +1598,11 @@ class TestLifecycle:
             executor.shutdown(wait=True, cancel_futures=True)
 
         assert elapsed < 2
-        assert result["result"] == "stopped" and result["stop_mode"] == "stop"
+        assert result["result"] == ("aborted" if mode == "abort" else "stopped")
+        assert result["stop_mode"] == mode
         assert result["stop_request_id"] == request["request_id"]
         status = core.status_project(args(repo, "status"))
-        assert status["stop_ack"] == "stopped"
+        assert status["stop_ack"] == ("aborted" if mode == "abort" else "stopped")
         assert status["stop_request_id"] == request["request_id"]
         assert status["runner_state"] == "unregistered"
 
@@ -1634,6 +1678,21 @@ class TestLifecycle:
         assert current["task"] == "TASK-0001" and current["resumed"] == "true"
         core.fail(args(repo, "fail", task="TASK-0001", reason="恢复后失败"))
         assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+
+    def test_resumed_current_task_can_finish_after_abort(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        writer = clone(remote, "writer", tmp_path)
+        activate(repo)
+        core.claim(args(repo, "claim"))
+        git(writer, "pull", "--rebase")
+        git(writer, "commit", "--allow-empty", "-m", "chore: abort", "-m", "Taskpilot: abort")
+        git(writer, "push")
+
+        resumed = core.claim(args(repo, "claim"))
+
+        assert resumed["task"] == "TASK-0001" and resumed["resumed"] == "true"
+        core.fail(args(repo, "fail", task="TASK-0001", reason="中止后失败"))
+        assert core.claim(args(repo, "claim"))["result"] == "aborted"
 
     def test_resumed_current_task_can_finish_after_stop(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
