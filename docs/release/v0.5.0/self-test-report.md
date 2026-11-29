@@ -348,8 +348,6 @@ queue_pending = 1
 
 ![显式停止结果](screenshots/08-stop-result.png)
 
-![停止后再次启动并恢复轮询](screenshots/09-start-after-stop.png)
-
 ![重新启动后收到远端停止信号](screenshots/10-start-remote-stop-result.png)
 
 ## 5. 已知限制
