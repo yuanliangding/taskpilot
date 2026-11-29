@@ -50,11 +50,13 @@ Run the following in a Qoder or Cursor conversation:
 
 If the project is not initialized, Agent Task Spirit creates the configuration, task, status, and routing files plus the greeting demo, commits only those initial files, pushes them to `origin`, and then continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed or cleaned automatically; existing user hooks are neither overwritten nor triggered. Initialization is the only phase that creates a commit in the user's primary worktree. Initialized projects execute tasks in a separate Git worktree by default, so task workflows do not move the primary worktree's files, index, or HEAD.
 
+Start only once. The queue keeps polling the remote and continues automatically after each task. While idle, it does not ask you to run `/taskpilot start` again. Newly pushed remote tasks are claimed on the next poll until you run `/taskpilot stop` or close the IDE session.
+
 ### 3. Stop and Resume
 
 | Conversation command | Purpose |
 | --- | --- |
-| `/taskpilot start` | Start or resume the queue; initializes when needed and resumes first if stopped |
+| `/taskpilot start` | Start or resume the queue; initializes when needed, resumes first if stopped, then keeps polling the remote |
 | `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
 | `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
 | `/taskpilot resume` | Resume an initialized, stopped queue |

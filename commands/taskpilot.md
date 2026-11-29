@@ -7,10 +7,10 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 默认动作：
 
-- 无参数或 `start`：未初始化时自动执行 `init --commit`，仅提交初始文件并保留无关改动；若存在停止信号先执行 `resume`，再激活并循环执行未完成任务。新项目默认 worktree 隔离，任务实施必须切换到 `claim` 返回的 `workspace`。
+- 无参数或 `start`：未初始化时自动执行 `init --commit`，仅提交初始文件并保留无关改动；若存在停止信号先执行 `resume`，再激活并持续循环。空闲时执行 `wait --until-task`，远端出现可执行任务后自动领取执行，直到 `stop` 或 IDE 会话关闭。新项目默认 worktree 隔离，任务实施必须切换到 `claim` 返回的 `workspace`。
 - `status`：只读显示队列与 Git 状态，关注 `isolation`、`workspace`、`clean` 和 `user_worktree_clean`。
 - `stop`：执行 `stop` 发布停止信号；无进行中任务时继续 `deactivate`，有进行中任务时等待其完成。隔离工作区脏或未同步时保留现场，不强制删除。
-- `resume`：仅恢复已初始化项目；执行 `resume` 清除停止信号，再激活并循环执行。未初始化时报告尚未初始化，不修改项目。
+- `resume`：仅恢复已初始化项目；执行 `resume` 清除停止信号，再激活并持续循环。未初始化时报告尚未初始化，不修改项目。
 - `retry TASK-0001`：重试指定失败任务。
 - 异常恢复：遇到 `task.changed` 等错误时，不直接停止；能安全完成就继续 `complete`，否则用精灵核心 `release TASK-0001` 释放为待执行并继续循环。
 

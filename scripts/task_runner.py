@@ -1723,10 +1723,14 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
     directory = project.directory
     session = require_session(directory)
     upstream = git.require_upstream(config)
-    minutes = args.minutes if args.minutes is not None else config.idle_minutes
-    if not 1 <= minutes <= 720:
+    until_task = bool(getattr(args, "until_task", False))
+    minutes_option = getattr(args, "minutes", None)
+    minutes = minutes_option if minutes_option is not None else config.idle_minutes
+    if until_task and minutes_option is not None:
+        raise TaskPilotError("wait.options", "--until-task 不能与 --minutes 同时使用")
+    if not until_task and not 1 <= minutes <= 720:
         raise TaskPilotError("wait.minutes", "minutes 必须是 1..720 的整数")
-    deadline = time.monotonic() + minutes * 60
+    deadline = None if until_task else time.monotonic() + minutes * 60
     while True:
         _require_managed_clean(config, git)
         git.run("fetch", config.remote)
@@ -1736,11 +1740,17 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
         tasks = parse_tasks(config.tasks)
         rows = _rows_for(tasks, parse_status(config.status))
         routing = _routing_for_session(config, tasks, session)
-        _pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        pending, routing_info = _eligible_task(tasks, rows, routing, current_time())
+        if until_task and pending is not None:
+            result = _idle_result(tasks, rows, **routing_info)
+            result["result"] = "ready"
+            return result
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
             return _idle_result(tasks, rows, minutes=minutes)
-        delay = min(config.poll_seconds, remaining, routing_info.get("next_retry_after", config.poll_seconds))
+        delay = min(config.poll_seconds, routing_info.get("next_retry_after", config.poll_seconds))
+        if remaining is not None:
+            delay = min(delay, remaining)
         time.sleep(max(1, delay))
 
 
@@ -1798,7 +1808,12 @@ def parser() -> argparse.ArgumentParser:
         if name == "fail":
             command.add_argument("--reason", required=True)
         if name == "wait":
-            command.add_argument("--minutes", type=int)
+            command.add_argument("--minutes", type=int, help="最多等待分钟数；省略时使用 loop.idle_minutes")
+            command.add_argument(
+                "--until-task",
+                action="store_true",
+                help="持续轮询远端，直到出现可执行任务或收到停止信号",
+            )
     hook = sub.add_parser("hook")
     hook.add_argument("action", choices=("post-commit",))
     return result

@@ -1247,6 +1247,32 @@ class TestLifecycle:
         assert core.Git(remote).stop_signal("main") == "stop"
         assert all(row.state != "进行中" for row in status_rows(repo))
 
+    def test_wait_until_task_returns_ready(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+
+        result = core.wait_for_tasks(args(repo, "wait", until_task=True))
+
+        assert result["result"] == "ready"
+        assert result["total"] == 2 and result["待执行"] == 2
+        assert result["current"] == "-"
+
+    def test_wait_until_task_detects_remote_stop(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        writer = clone(remote, "writer", tmp_path)
+        activate(repo)
+        git(writer, "commit", "--allow-empty", "-m", "chore: pause", "-m", "Taskpilot: stop")
+        git(writer, "push")
+
+        assert core.wait_for_tasks(args(repo, "wait", until_task=True))["result"] == "stopped"
+
+    def test_wait_until_task_rejects_minutes_option(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+
+        with pytest.raises(core.TaskPilotError, match="--until-task"):
+            core.wait_for_tasks(args(repo, "wait", minutes=1, until_task=True))
+
     def test_wait_idle_reports_queue_counts(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
         repo = clone(remote, "worker", tmp_path)
         activate(repo)

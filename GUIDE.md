@@ -213,7 +213,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 
 | 对话命令 | 作用 |
 | --- | --- |
-| `/taskpilot start` | 启动或继续队列；未初始化时自动创建并仅提交推送初始文件，停止状态下会先恢复 |
+| `/taskpilot start` | 启动或继续队列；未初始化时自动创建并仅提交推送初始文件，停止状态下会先恢复；之后持续轮询远端 |
 | `/taskpilot status` | 只读查看分支、工作区、停止信号和任务计数 |
 | `/taskpilot stop` | 发布停止信号，不再开始新任务；空闲时同时停用会话 |
 | `/taskpilot resume` | 恢复已初始化且处于停止状态的队列；未初始化时不会自动创建项目 |
@@ -229,6 +229,8 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 4. IDE 会话关闭也会停止循环，状态不会丢失。
 
 停止后使用 `/taskpilot start` 或 `/taskpilot resume` 即可继续。
+
+`start` 和 `resume` 都是单次启动、持续运行。队列空闲时使用 `wait --until-task` 轮询远端，只在出现可执行任务或收到停止信号时返回；不会因为一轮等待结束而要求再次启动。IDE 会话关闭时循环停止，但持久化状态会保留。
 
 ### 直接使用精灵核心
 

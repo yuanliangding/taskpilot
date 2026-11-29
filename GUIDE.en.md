@@ -213,7 +213,7 @@ The description file can be a complete Markdown document with background, goals,
 
 | Conversation command | Purpose |
 | --- | --- |
-| `/taskpilot start` | Start or resume the queue; initializes by committing and pushing only initial files, then resumes first if stopped |
+| `/taskpilot start` | Start or resume the queue; initializes by committing and pushing only initial files, then resumes first if stopped and keeps polling the remote |
 | `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
 | `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
 | `/taskpilot resume` | Resume an initialized, stopped queue; does not initialize a new project |
@@ -229,6 +229,8 @@ The description file can be a complete Markdown document with background, goals,
 4. Closing the IDE session also stops the loop without losing state.
 
 After stopping, use `/taskpilot start` or `/taskpilot resume` to continue.
+
+Both `start` and `resume` run continuously after one invocation. While idle, the queue uses `wait --until-task` to poll the remote and returns only when an executable task appears or a stop signal is received. It does not end a cycle and ask you to start again. Closing the IDE session stops the loop but preserves persistent state.
 
 ### Use the Core Directly
 

@@ -22,8 +22,8 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 
 ## 启动、停止与恢复
 
-- `start` 或无参数：未初始化时先执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入循环。
-- `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入循环。
+- `start` 或无参数：未初始化时先执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入持续循环。空闲时执行 `wait --until-task`，不因暂无任务结束本轮。
+- `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入持续循环。
 - `status`：只执行 `status`，不激活、不领取。
 - `stop`：先执行 `stop` 发布精确停止信号，再执行 `status`。若 `current=-`，继续 `deactivate`；若有进行中任务，不中断它，待其完成或失败后由循环执行 `deactivate` 并退出。
 - `retry TASK-0001`：按任务参数执行 `retry`，然后重新进入循环。
@@ -34,7 +34,7 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 2. `claimed`：精灵核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。若输出含 `workspace`，立即切换到该目录；它是 `worktree` 隔离模式的任务文件修改、验证和提交位置，不得改回用户主工作区实施。
 3. 在 `workspace` 中精确暂存本任务文件，业务提交必须包含 `Taskpilot-Task: <任务ID>`；受管 Hook 负责推送和拉取。完成后返回主工作区，或继续用 `--repo <主仓库>` 调用精灵核心。
 4. 执行 `complete <任务ID> --note <验证说明>`，随后继续 `claim`。
-5. `idle`：后台执行 `wait --minutes 10` 并轮询；期间不持续调用模型。将 `idle` 中的任务计数与 `current` 状态摘要展示给用户。若输出含 `next_retry_after`，按该秒数等待；返回 `idle` 后重新 `claim`。
+5. `idle`：执行 `wait --until-task`，在同一轮启动流程中持续轮询远端。该命令只在出现可执行任务（`ready`）或收到停止信号（`stopped`）时返回；`ready` 后重新 `claim`。不得在空闲时结束本轮或要求用户再次执行 `start`。路由时间窗口由精灵核心依据 `next_retry_after` 处理。
 6. `stopped`：执行 `deactivate` 并退出。停止只阻止开始新任务，不中断当前任务。
 7. 遇到退出码 4 或 `task.contended`：重新同步并检查状态，不重复实施；若当前任务仍可完成则继续 `complete`，否则执行 `release <任务ID>` 释放为待执行。唯一登记属于其他工具时等待，不抢占。
 8. 遇到 `task.changed`、`routing.changed`、`session.invalid` 或实施失败时，不得直接停止或停用会话。先同步并核对准绳：任务描述未变且现有提交仍有效时，重试 `complete`；无法安全完成时执行 `release <任务ID>`，保留未提交现场并继续 `claim`。`release` 持续 contended 时等待后重试，只有持久 Git 阻塞才报告具体错误。
