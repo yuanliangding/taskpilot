@@ -83,6 +83,62 @@ def test_runtime_status_rejects_another_generation(tmp_path: Path) -> None:
     assert control.runtime_status(tmp_path, "run-1")["state"] == "stale"
 
 
+def test_runtime_registry_requires_current_active_session(tmp_path: Path) -> None:
+    session_path = tmp_path / "session.json"
+    control.atomic_write_json(session_path, {"active": True, "run_id": "run-1"})
+    registry = control.RuntimeRegistry(tmp_path, "run-1", session_path=session_path)
+
+    assert registry.register()
+    registry.unregister()
+    control.atomic_write_json(session_path, {"active": True, "run_id": "run-2"})
+    assert not registry.register()
+    control.atomic_write_json(session_path, {"active": False, "run_id": "run-1"})
+    assert not registry.heartbeat("sleeping")
+
+
+def test_runtime_registry_serializes_competing_processes(tmp_path: Path) -> None:
+    release = tmp_path / "release"
+    results = [tmp_path / "result-1", tmp_path / "result-2"]
+    script = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+        "from task_control import RuntimeRegistry\n"
+        "registry = RuntimeRegistry(Path(sys.argv[1]), 'run-1')\n"
+        "registered = registry.register()\n"
+        "Path(sys.argv[3]).write_text(str(registered), encoding='utf-8')\n"
+        "deadline = time.monotonic() + 10\n"
+        "while not Path(sys.argv[4]).exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        "registry.unregister()\n"
+    )
+    children = [
+        subprocess.Popen(
+            [sys.executable, "-c", script, str(tmp_path), "run-1", str(result), str(release)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8",
+            creationflags=0x08000000 if os.name == "nt" else 0,
+        )
+        for result in results
+    ]
+    try:
+        deadline = time.monotonic() + 10
+        while not all(result.exists() for result in results) and time.monotonic() < deadline:
+            if all(child.poll() is not None for child in children):
+                break
+            time.sleep(0.02)
+        assert all(result.exists() for result in results), "竞争进程没有完成注册"
+        assert sorted(result.read_text(encoding="utf-8") for result in results) == ["False", "True"]
+    finally:
+        release.write_text("go", encoding="utf-8")
+        for child in children:
+            try:
+                child.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.communicate(timeout=5)
+
+
 def test_force_stop_refuses_current_and_parent_process(tmp_path: Path) -> None:
     identity = control.process_identity()
     assert identity is not None

@@ -2016,6 +2016,142 @@ class TestLifecycle:
             assert forbidden not in text
 
 
+class TestSessionGuards:
+    def test_commands_reject_previous_generation(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        previous = core.load_session(directory)["run_id"]
+        assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+        activate(repo)
+        current = core.load_session(directory)["run_id"]
+        assert current != previous
+        commands = [
+            ("status", {}), ("activate", {}), ("deactivate", {}),
+            ("cleanup", {"dry_run": True}), ("stop", {}), ("abort", {}),
+            ("resume", {}), ("claim", {}),
+            ("complete", {"task": "TASK-0001"}),
+            ("fail", {"task": "TASK-0001", "reason": "test"}),
+            ("release", {"task": "TASK-0001"}),
+            ("retry", {"task": "TASK-0001"}), ("wait", {"minutes": 1}),
+        ]
+        handlers = {
+            "status": core.status_project, "activate": core.activate,
+            "deactivate": core.deactivate, "cleanup": core.cleanup_project,
+            "stop": core.stop_project, "abort": core.abort_project,
+            "resume": core.resume_project, "claim": core.claim,
+            "complete": core.complete, "fail": core.fail,
+            "release": core.release, "retry": core.retry, "wait": core.wait_for_tasks,
+        }
+
+        for command, values in commands:
+            with pytest.raises(core.TaskPilotError) as error:
+                handlers[command](args(repo, command, run_id=previous, **values))
+            assert error.value.code == "session.stale"
+        assert core.load_session(directory)["run_id"] == current
+
+    def test_claim_binds_generation_even_without_explicit_run_id(
+        self, remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        original = core.Git.sync
+
+        def replace_session(git_instance: Any, config: Any, **kwargs: Any) -> None:
+            session = core.load_session(directory)
+            session["run_id"] = "run-replacement"
+            core.save_session(directory, session)
+            original(git_instance, config, **kwargs)
+
+        monkeypatch.setattr(core.Git, "sync", replace_session)
+
+        with pytest.raises(core.TaskPilotError) as error:
+            core.claim(args(repo, "claim"))
+
+        assert error.value.code == "session.stale"
+        assert core.load_session(directory)["run_id"] == "run-replacement"
+
+    def test_save_session_refuses_to_overwrite_new_generation(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        previous = core.load_session(directory)
+        current = dict(previous, run_id="run-replacement")
+        core.save_session(directory, current)
+        previous["claims"]["TASK-0001"] = {"digest": "stale"}
+
+        with pytest.raises(core.TaskPilotError) as error:
+            core.save_session(directory, previous, expected_run_id=previous["run_id"])
+
+        assert error.value.code == "session.stale"
+        assert core.load_session(directory)["claims"] == {}
+
+    def test_deactivate_preserves_registered_wait_process(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        registry = core.RuntimeRegistry(directory, run_id, session_path=directory / "session.json")
+        assert registry.register("sleeping")
+        try:
+            with pytest.raises(core.TaskPilotError) as error:
+                core.deactivate(args(repo, "deactivate"))
+            assert error.value.code == "runner.active"
+            assert (directory / "session.json").is_file()
+            assert (repo / ".git/hooks/post-commit").is_file()
+        finally:
+            registry.unregister()
+
+        assert core.deactivate(args(repo, "deactivate"))["result"] == "inactive"
+        assert not directory.exists()
+
+    def test_deactivate_rechecks_runtime_after_sync(
+        self, remote: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        registry = core.RuntimeRegistry(directory, run_id, session_path=directory / "session.json")
+        original = core.Git.sync
+
+        def register_during_sync(git_instance: Any, config: Any, **kwargs: Any) -> None:
+            assert registry.register("sleeping")
+            original(git_instance, config, **kwargs)
+
+        monkeypatch.setattr(core.Git, "sync", register_during_sync)
+        try:
+            with pytest.raises(core.TaskPilotError) as error:
+                core.deactivate(args(repo, "deactivate"))
+            assert error.value.code == "runner.active"
+            assert (directory / "session.json").is_file()
+            assert (repo / ".git/hooks/post-commit").is_file()
+        finally:
+            registry.unregister()
+
+    def test_cleanup_preserves_inactive_session_with_live_runtime(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        session = core.load_session(directory)
+        session["active"] = False
+        core.save_session(directory, session)
+        registry = core.RuntimeRegistry(directory, session["run_id"])
+        assert registry.register("sleeping")
+        try:
+            result = core.cleanup_project(args(repo, "cleanup", dry_run=False))
+            assert result == {"result": "preserved", "reason": "runtime.active"}
+            assert (directory / "session.json").is_file()
+            assert (repo / ".git/hooks/post-commit").is_file()
+        finally:
+            registry.unregister()
+
+
 class TestWorktreeIsolation:
     def test_activation_preserves_user_checkout_and_uses_private_hook(
         self, remote: Path, tmp_path: Path

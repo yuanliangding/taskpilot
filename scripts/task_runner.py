@@ -38,6 +38,7 @@ from task_control import (  # noqa: E402
     new_run_id,
     read_stop_request,
     request_stop,
+    runtime_guard,
     runtime_status,
     terminate_runtime,
 )
@@ -838,7 +839,13 @@ def require_session(directory: Path, run_id: str | None = None) -> dict[str, Any
     return session
 
 
-def save_session(directory: Path, session: dict[str, Any]) -> None:
+def save_session(
+    directory: Path, session: dict[str, Any], *, expected_run_id: str | None = None
+) -> None:
+    if expected_run_id is not None:
+        current = load_session(directory)
+        if current.get("run_id") != expected_run_id:
+            raise TaskPilotError("session.stale", "TaskPilot 会话已更新，旧循环不得保存状态", 4)
     atomic_write(directory / "session.json", json.dumps(session, ensure_ascii=False, indent=2) + "\n")
 
 
@@ -901,6 +908,11 @@ def _project(args: argparse.Namespace, *, require_active: bool = False) -> Proje
     session: dict[str, Any] | None = None
     if (directory / "session.json").exists():
         session = load_session(directory, require_active=require_active)
+    selected_run_id = getattr(args, "run_id", None)
+    if selected_run_id is not None and (
+        session is None or session.get("run_id") != selected_run_id
+    ):
+        raise TaskPilotError("session.stale", "TaskPilot 会话已更新，旧命令不得继续操作", 4)
     if session is not None and session.get("isolation") == "worktree":
         repository_root, main_git, work_git = _session_workspace(directory, session)
         root = work_git.root
@@ -917,6 +929,21 @@ def _workspace_result(project: Project, result: dict[str, Any]) -> dict[str, Any
     if project.isolated:
         result["workspace"] = str(project.root)
     return result
+
+
+def _session_run_id(project: Project, args: argparse.Namespace) -> str:
+    session = require_session(project.directory, getattr(args, "run_id", None))
+    run_id = session.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        raise TaskPilotError("session.invalid", "会话缺少运行身份，请人工检查", 3)
+    return run_id
+
+
+def _require_inactive_runtime(directory: Path, run_id: str, acquired: bool) -> None:
+    if not acquired:
+        raise TaskPilotError("runner.active", "另一进程正在更新运行状态，请稍后停用", 4)
+    if runtime_status(directory, run_id)["state"] not in ("unregistered", "stopped"):
+        raise TaskPilotError("runner.active", "等待进程仍在运行，请先停止或强制停止", 4)
 
 
 def hook_path(root: Path, git: Git) -> Path:
@@ -984,7 +1011,7 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
     managed = [
         directory / name
         for name in (
-            "hook.sha256", "runner.lock", "runtime.json", "session.json",
+            "hook.sha256", "runner.lock", "runtime.json", "runtime.lock", "session.json",
             "control.json", "control-ack.json",
         )
     ]
@@ -999,8 +1026,14 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
             session = load_session(directory, require_active=False)
         except TaskPilotError:
             return {"result": "preserved", "reason": "session.unknown"}
+        selected_run_id = getattr(args, "run_id", None)
+        if selected_run_id is not None and session.get("run_id") != selected_run_id:
+            raise TaskPilotError("session.stale", "TaskPilot 会话已更新，旧命令不得继续操作", 4)
         if session["active"]:
             return {"result": "preserved", "reason": "session.active"}
+    runtime_run_id = session.get("run_id") if session is not None else None
+    if runtime_status(directory, runtime_run_id)["state"] not in ("unregistered", "stopped"):
+        return {"result": "preserved", "reason": "runtime.active"}
     work_root, work_git, main_git = root, git, git
     if session is not None and session.get("isolation") == "worktree":
         try:
@@ -1309,6 +1342,8 @@ def activate(args: argparse.Namespace) -> dict[str, Any]:
         try:
             project = _project(args, require_active=True)
         except TaskPilotError as exc:
+            if exc.code == "session.stale":
+                raise
             raise TaskPilotError("session.locked", "已有锁但会话不可恢复，请人工检查", 4) from exc
         session = project.session
         assert session is not None
@@ -1392,7 +1427,10 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     config = project.config
     git = project.git
     directory = project.directory
-    session = require_session(directory)
+    run_id = _session_run_id(project, args)
+    with runtime_guard(directory) as acquired:
+        _require_inactive_runtime(directory, run_id, acquired)
+    session = require_session(directory, run_id)
     rows = _rows_for(parse_tasks(config.tasks), parse_status(config.status))
     if any(row.state == "进行中" for row in rows):
         raise TaskPilotError("task.in_progress", "仍有执行中任务，不能停用")
@@ -1400,41 +1438,44 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     _require_trackable(config, git)
     _require_managed_clean(config, git)
     git.sync(config, allow_dirty=True)
-    session = require_session(directory)
-    ready = [row for row in rows if row.state == "已就绪" and row.executor == session["executor"]]
-    for row in ready:
-        commit = _cas_status(
-            config, git, f"chore(tasks): 撤回 {row.task_id} 登记",
-            lambda current, registered=row: [
-                item for item in current
-                if not (item.task_id == registered.task_id
-                        and item.executor == registered.executor and item.state == "已就绪")
-            ],
-            allow_dirty=True,
-        )
-        if commit is None:
-            raise TaskPilotError("task.contended", "撤回登记时远端持续更新，请重试", 4)
-    if project.isolated:
-        if not git.clean():
-            raise TaskPilotError("worktree.dirty", "隔离工作区仍有未提交改动，保留会话与现场", 3)
-        ahead, behind = map(
-            int, git.run("rev-list", "--left-right", "--count", f"HEAD...{session['upstream']}").split()
-        )
-        if ahead or behind:
-            raise TaskPilotError("worktree.unpublished", "隔离工作区仍有未同步提交，保留会话与现场", 3)
-        if Path.cwd().is_relative_to(project.root):
-            os.chdir(project.repository)
-    remove_hook(project.root, git, directory)
-    branch = git.branch()
-    if project.isolated:
-        private_hook = hook_path(project.root, git)
-        project.main_git.run("worktree", "remove", str(project.root))
-        project.main_git.run("branch", "-d", branch, check=False)
-        _remove_empty_state_dir(private_hook.parent)
-        _remove_empty_state_dir(directory / "hooks")
-        _remove_empty_state_dir(directory / "worktrees")
-    (directory / "runner.lock").unlink(missing_ok=True)
-    (directory / "session.json").unlink(missing_ok=True)
+    with runtime_guard(directory) as acquired:
+        _require_inactive_runtime(directory, run_id, acquired)
+        session = require_session(directory, run_id)
+        ready = [row for row in rows if row.state == "已就绪" and row.executor == session["executor"]]
+        for row in ready:
+            commit = _cas_status(
+                config, git, f"chore(tasks): 撤回 {row.task_id} 登记",
+                lambda current, registered=row: [
+                    item for item in current
+                    if not (item.task_id == registered.task_id
+                            and item.executor == registered.executor and item.state == "已就绪")
+                ],
+                allow_dirty=True,
+            )
+            if commit is None:
+                raise TaskPilotError("task.contended", "撤回登记时远端持续更新，请重试", 4)
+        if project.isolated:
+            if not git.clean():
+                raise TaskPilotError("worktree.dirty", "隔离工作区仍有未提交改动，保留会话与现场", 3)
+            ahead, behind = map(
+                int, git.run("rev-list", "--left-right", "--count", f"HEAD...{session['upstream']}").split()
+            )
+            if ahead or behind:
+                raise TaskPilotError("worktree.unpublished", "隔离工作区仍有未同步提交，保留会话与现场", 3)
+            if Path.cwd().is_relative_to(project.root):
+                os.chdir(project.repository)
+        remove_hook(project.root, git, directory)
+        branch = git.branch()
+        if project.isolated:
+            private_hook = hook_path(project.root, git)
+            project.main_git.run("worktree", "remove", str(project.root))
+            project.main_git.run("branch", "-d", branch, check=False)
+            _remove_empty_state_dir(private_hook.parent)
+            _remove_empty_state_dir(directory / "hooks")
+            _remove_empty_state_dir(directory / "worktrees")
+        (directory / "runner.lock").unlink(missing_ok=True)
+        (directory / "session.json").unlink(missing_ok=True)
+    (directory / "runtime.lock").unlink(missing_ok=True)
     _remove_empty_state_dir(directory)
     return {"result": "inactive"}
 
@@ -1550,11 +1591,14 @@ def _claim_task(
     executor: str,
     routing: RoutingConfig | None = None,
     moment: datetime | None = None,
+    validate_session: Callable[[], object] | None = None,
 ) -> tuple[Task, str, str] | None:
     profile_name = routing.profile.name if routing is not None else None
     profile_digest = routing.profile_digest if routing is not None else None
     for _attempt in range(MAX_STATE_ATTEMPTS):
         git.sync(config, allow_dirty=True)
+        if validate_session is not None:
+            validate_session()
         signal = git.stop_signal()
         if signal != "run":
             raise _StopRequested(signal)
@@ -1617,6 +1661,8 @@ def _claim_task(
             rows = [row for row in rows if row.task_id != task.task_id or row.state != "待执行"]
             rows.append(Status(task.task_id, task.digest, executor, "已就绪"))
             message = f"chore(tasks): 登记 {task.task_id}"
+        if validate_session is not None:
+            validate_session()
         commit = _publish_claim(config, git, rows, message)
         if commit is None:
             continue
@@ -1632,11 +1678,13 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     config = project.config
     git = project.git
     directory = project.directory
-    session = require_session(directory)
+    run_id = _session_run_id(project, args)
+    session = require_session(directory, run_id)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
     git.sync(config, allow_dirty=True)
+    require_session(directory, run_id)
     tasks = parse_tasks(config.tasks)
     rows = _rows_for(tasks, parse_status(config.status))
     routing = _routing_for_session(config, tasks, session)
@@ -1664,17 +1712,21 @@ def claim(args: argparse.Namespace) -> dict[str, Any]:
     if pending is None:
         return _idle_result(tasks, rows, **routing_info)
     try:
-        claimed = _claim_task(config, git, pending, executor, routing)
+        claimed = _claim_task(
+            config, git, pending, executor, routing,
+            validate_session=lambda: require_session(directory, run_id),
+        )
     except _StopRequested as exc:
         return _signal_result(exc.signal)
     if claimed is None:
         return _idle_result(tasks, rows)
     task, commit, routing_digest = claimed
+    require_session(directory, run_id)
     session.setdefault("claims", {})[task.task_id] = {
         "digest": task.digest, "claim_commit": commit, "description": task.description,
         "route_digest": routing_digest,
     }
-    save_session(directory, session)
+    save_session(directory, session, expected_run_id=run_id)
     final = next(
         row for row in parse_status(config.status)
         if row.task_id == task.task_id and row.state == "进行中" and row.executor == executor
@@ -1691,11 +1743,13 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
     config = project.config
     git = project.git
     directory = project.directory
-    session = require_session(directory)
+    run_id = _session_run_id(project, args)
+    session = require_session(directory, run_id)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
     git.sync(config, allow_dirty=True)
+    require_session(directory, run_id)
     if args.task not in {task.task_id for task in parse_tasks(config.tasks)}:
         raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
     record = session.get("claims", {}).get(args.task)
@@ -1707,6 +1761,7 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
     business_commit: str | None = None
 
     def finish(rows: list[Status]) -> list[Status]:
+        require_session(directory, run_id)
         task_list = parse_tasks(config.tasks)
         tasks = {task.task_id: task for task in task_list}
         routing = _routing_for_session(config, task_list, session)
@@ -1741,7 +1796,7 @@ def complete(args: argparse.Namespace) -> dict[str, Any]:
     if commit is None:
         raise TaskPilotError("task.contended", "完成状态同步失败，请重试", 4)
     session["claims"].pop(args.task, None)
-    save_session(directory, session)
+    save_session(directory, session, expected_run_id=run_id)
     if business_commit is None:
         raise TaskPilotError("task.commit_missing", "缺少关联业务提交", 3)
     return {"result": "completed", "task": args.task, "commit": business_commit}
@@ -1752,12 +1807,14 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     config = project.config
     git = project.git
     directory = project.directory
-    session = require_session(directory)
+    run_id = _session_run_id(project, args)
+    session = require_session(directory, run_id)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
 
     def mark_failed(rows: list[Status]) -> list[Status]:
+        require_session(directory, run_id)
         tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
         if args.task not in tasks:
             raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
@@ -1782,7 +1839,7 @@ def fail(args: argparse.Namespace) -> dict[str, Any]:
     if commit is None:
         raise TaskPilotError("task.contended", "失败状态同步失败，请重试", 4)
     session.get("claims", {}).pop(args.task, None)
-    save_session(directory, session)
+    save_session(directory, session, expected_run_id=run_id)
     return {"result": "failed", "task": args.task}
 
 
@@ -1791,12 +1848,14 @@ def release(args: argparse.Namespace) -> dict[str, Any]:
     config = project.config
     git = project.git
     directory = project.directory
-    session = require_session(directory)
+    run_id = _session_run_id(project, args)
+    session = require_session(directory, run_id)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
 
     def unlock(rows: list[Status]) -> list[Status]:
+        require_session(directory, run_id)
         owned = [
             row for row in rows
             if row.task_id == args.task
@@ -1817,7 +1876,7 @@ def release(args: argparse.Namespace) -> dict[str, Any]:
     if commit is None:
         raise TaskPilotError("task.contended", "释放状态同步失败，请重试", 4)
     session.get("claims", {}).pop(args.task, None)
-    save_session(directory, session)
+    save_session(directory, session, expected_run_id=run_id)
     return {"result": "released", "task": args.task}
 
 
@@ -1825,13 +1884,15 @@ def retry(args: argparse.Namespace) -> dict[str, Any]:
     project = _project(args, require_active=True)
     config = project.config
     git = project.git
-    require_session(project.directory)
+    run_id = _session_run_id(project, args)
+    require_session(project.directory, run_id)
     git.require_ready(allow_dirty=True)
     _require_trackable(config, git)
     _require_managed_clean(config, git)
     git.sync(config, allow_dirty=True)
 
     def reset(rows: list[Status]) -> list[Status]:
+        require_session(project.directory, run_id)
         tasks = {task.task_id: task for task in parse_tasks(config.tasks)}
         if args.task not in tasks:
             raise TaskPilotError("task.unknown", f"未知任务：{args.task}")
@@ -1872,7 +1933,7 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
     if not until_task and not 1 <= minutes <= 720:
         raise TaskPilotError("wait.minutes", "minutes 必须是 1..720 的整数")
     deadline = None if until_task else time.monotonic() + minutes * 60
-    registry = RuntimeRegistry(directory, run_id)
+    registry = RuntimeRegistry(directory, run_id, session_path=directory / "session.json")
     if not registry.register():
         raise TaskPilotError("runner.active", "另一等待进程已注册，拒绝重复运行", 4)
     heartbeat_stop = threading.Event()
@@ -1933,6 +1994,7 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
             registry.heartbeat("sleeping")
             sleep_until = time.monotonic() + max(0, delay)
             while True:
+                require_session(directory, run_id)
                 stopped = local_stop_result()
                 if stopped is not None:
                     return stopped

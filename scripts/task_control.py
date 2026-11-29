@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,7 @@ STALE_AFTER_SECONDS = 30
 RUNTIME_FILE = "runtime.json"
 CONTROL_FILE = "control.json"
 ACK_FILE = "control-ack.json"
+RUNTIME_LOCK_FILE = "runtime.lock"
 
 
 def utc_now() -> str:
@@ -216,36 +219,91 @@ def runtime_status(
     }
 
 
+@contextmanager
+def runtime_guard(directory: Path) -> Iterator[bool]:
+    """Serialize runtime registration, heartbeat, and deactivation checks."""
+    directory.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(directory / RUNTIME_LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            if os.fstat(descriptor).st_size == 0:
+                os.write(descriptor, b"\0")
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                yield False
+                return
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                yield False
+                return
+        try:
+            yield True
+        finally:
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+    finally:
+        os.close(descriptor)
+
+
 class RuntimeRegistry:
-    def __init__(self, directory: Path, run_id: str):
+    def __init__(self, directory: Path, run_id: str, *, session_path: Path | None = None):
         self.directory = directory
         self.run_id = run_id
+        self.session_path = session_path
         self.path = directory / RUNTIME_FILE
 
+    def _session_is_current(self) -> bool:
+        if self.session_path is None:
+            return True
+        session = read_json(self.session_path)
+        return (
+            session is not None
+            and session.get("active") is True
+            and session.get("run_id") == self.run_id
+        )
+
     def _write(self, phase: str) -> bool:
-        current = read_json(self.path)
-        if current is not None and (
-            current.get("run_id") != self.run_id or current.get("pid") != os.getpid()
-        ):
-            current_pid = current.get("pid")
-            if type(current_pid) is int and same_process(current.get("identity"), current_pid):
+        with runtime_guard(self.directory) as acquired:
+            if not acquired or not self._session_is_current():
                 return False
-        identity = process_identity()
-        if identity is None:
-            return False
-        atomic_write_json(self.path, {
-            "version": RUNTIME_VERSION,
-            "manager": "taskpilot",
-            "kind": "wait",
-            "run_id": self.run_id,
-            "pid": identity["pid"],
-            "host": os.environ.get("TASKPILOT_HOST", "unknown"),
-            "phase": phase,
-            "heartbeat": time.time(),
-            "updated_at": utc_now(),
-            "identity": identity,
-        })
-        return True
+            current = read_json(self.path)
+            if current is not None and (
+                current.get("run_id") != self.run_id or current.get("pid") != os.getpid()
+            ):
+                current_pid = current.get("pid")
+                if type(current_pid) is int and same_process(current.get("identity"), current_pid):
+                    return False
+            identity = process_identity()
+            if identity is None:
+                return False
+            atomic_write_json(self.path, {
+                "version": RUNTIME_VERSION,
+                "manager": "taskpilot",
+                "kind": "wait",
+                "run_id": self.run_id,
+                "pid": identity["pid"],
+                "host": os.environ.get("TASKPILOT_HOST", "unknown"),
+                "phase": phase,
+                "heartbeat": time.time(),
+                "updated_at": utc_now(),
+                "identity": identity,
+            })
+            return True
 
     def register(self, phase: str = "starting") -> bool:
         return self._write(phase)
@@ -254,11 +312,14 @@ class RuntimeRegistry:
         return self._write(phase)
 
     def unregister(self) -> None:
-        current = read_json(self.path)
-        if current is not None and (
-            current.get("run_id") == self.run_id and current.get("pid") == os.getpid()
-        ):
-            self.path.unlink(missing_ok=True)
+        with runtime_guard(self.directory) as acquired:
+            if not acquired:
+                return
+            current = read_json(self.path)
+            if current is not None and (
+                current.get("run_id") == self.run_id and current.get("pid") == os.getpid()
+            ):
+                self.path.unlink(missing_ok=True)
 
 
 def request_stop(directory: Path, run_id: str, mode: str, *, source: str = "cli") -> dict[str, Any]:
