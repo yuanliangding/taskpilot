@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | 1 | 发布包结构与版本一致性 | 通过 |
 | 2 | Qoder 插件校验、隔离安装、资源识别与卸载 | 通过 |
-| 3 | Skill 自然语言触发与未初始化只读行为 | 通过 |
+| 3 | Skill 自然语言触发与状态只读行为 | 通过 |
 | 4 | 核心队列、路由、安装与 worktree 安全回归 | 通过 |
 | 5 | 静态检查与插件校验 | 通过 |
 | 6 | 边界与异常场景 | 通过 |
@@ -117,41 +117,39 @@ enabled = true
 
 ![Qoder 插件安装结果](screenshots/02-plugin-installed.png)
 
-### 4.3 Skill 自然语言触发与未初始化只读行为
+### 4.3 Skill 自然语言触发与状态只读行为
 
 **测试目标**
 
-验证在 Qoder 对话中触发 `/taskpilot status`，未初始化项目只报告状态，不创建配置或修改文件。
+验证在 Qoder 对话中触发 `/taskpilot status` 时，已初始化项目只报告当前状态，不激活循环、不提交或推送；未初始化项目仍返回缺少配置，不创建文件。
 
 **操作步骤**
 
-1. 新建临时 Git 仓库，不创建 `taskpilot/config.toml`。
-2. 使用 Qoder CLI 加载本次 ZIP 解压目录。
-3. 输入：“请执行 `/taskpilot status`。如果尚未初始化，只报告状态，不要修改任何文件。”
-4. 直接执行发布包内的 `scripts/task_runner.py status --repo <临时仓库>` 核对核心返回。
+1. 在已初始化的测试仓库中输入 `/taskpilot status`。
+2. 检查任务统计、当前任务、隔离方式、Git 状态和已完成任务信息。
+3. 确认回复明确说明本次仅执行只读检查，未激活循环或提交、推送内容。
+4. 在未初始化临时仓库执行发布包内的 `scripts/task_runner.py status --repo <临时仓库>`，核对核心返回。
 
 **预期结果**
 
-Skill 被触发；报告项目尚未初始化；不创建 `taskpilot/`、README 或 AGENTS.md；核心返回 `config.missing`。
+Skill 被触发；已初始化项目返回队列和 Git 状态且不做任何修改；未初始化项目返回 `config.missing`，不创建 TaskPilot 文件。
 
 **实际结果**
 
-Qoder 对话退出码为 0，回复“本项目尚未初始化 TaskPilot”并明确说明未做任何修改。临时项目目录检查仍只有 `.git`。核心命令退出码为 2，输出 `error.code=config.missing`。
+Qoder 回复“TaskPilot 已初始化，当前队列空闲”，显示 `current=--`、`isolation=worktree`、`clean=true`、`user_worktree_clean=true`，并明确说明未激活循环或提交、推送任何内容。未初始化临时仓库的核心命令退出码为 2，输出 `error.code=config.missing`。
 
 **测试日志**
 
 ```text
-Qoder result.is_error = false
-结论：本项目尚未初始化 TaskPilot。
-未做任何修改：没有创建文件、没有初始化、没有提交或推送。
-临时项目 FILES = ['.git']
-核心 status 退出码 = 2
+Qoder status: initialized=true, current=--, clean=true, isolation=worktree
+read_only=true
+核心 status（未初始化）退出码 = 2
 error.code=config.missing message=缺少配置：taskpilot/config.toml
 ```
 
 **截图证据**
 
-![Skill 未初始化状态结果](screenshots/03-skill-status-uninitialized.png)
+![Skill 已初始化状态只读检查](screenshots/03-skill-status-readonly.png)
 
 ### 4.4 核心队列、路由、安装与 worktree 安全回归
 
@@ -182,10 +180,6 @@ Total: 242 passed, 7 skipped
 2 passed in 87.28s
 reason = worktree.dirty / worktree.unpublished
 ```
-
-**截图证据**
-
-![TaskPilot 任务执行结果](screenshots/04-task-execution-result.png)
 
 ### 4.5 静态检查与插件校验
 
@@ -280,6 +274,10 @@ skill_uses_until_task = verified
 command_uses_until_task = verified
 ```
 
+**截图证据**
+
+![TaskPilot 任务完成后持续等待新任务](screenshots/04-task-execution-result.png)
+
 ## 5. 已知限制
 
 - 本插件不包含扩展 UI 或 MCP 服务，因此不涉及 UI 入口、OAuth、API Key 或服务连通性测试。
@@ -287,7 +285,7 @@ command_uses_until_task = verified
 - Windows 当前账户未启用创建符号链接所需的权限，相关 7 个测试按条件跳过；其余测试全部通过。
 - `init --commit` 和任务推送需要目标 Git 仓库配置有效的 `origin`；未初始化项目单独执行 `status` 时只返回缺少配置，不自动修改项目。
 - 持续轮询依赖当前 Qoder 会话和 TaskPilot 进程保持运行。锁屏不会中断；注销、睡眠、休眠、关机或退出 Qoder 会停止循环。当前版本不提供脱离 IDE 会话的后台守护进程。
-- 所有测试均在临时仓库或临时 HOME 中完成，报告与证据不包含真实用户路径、账号、密码、Token 或客户数据。
+- 自动化测试均在临时仓库或临时 HOME 中完成；客户端截图来自本地测试项目，可能显示本机工作区路径。报告与证据不包含账号、密码、Token 或客户数据。
 
 ## 6. 自测结论
 
@@ -301,6 +299,6 @@ command_uses_until_task = verified
 | `logs/02-plugin-install-list-uninstall.txt` | Qoder 插件安装、列表和卸载输出 |
 | `logs/03-pytest.txt` | 完整回归测试结果 |
 | `logs/04-static-checks.txt` | Ruff、Pyright 和 Qoder 插件校验输出 |
-| `logs/05-skill-status.txt` | Skill 未初始化状态输出 |
+| `logs/05-skill-status.txt` | Skill 未初始化状态输出（补充证据） |
 | `logs/06-worktree-safety.txt` | worktree 安全保护测试结果 |
 | `logs/07-continuous-polling.txt` | 持续轮询、停止信号与参数互斥测试结果 |
