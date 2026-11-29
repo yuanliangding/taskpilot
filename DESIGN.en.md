@@ -1,8 +1,8 @@
-# TaskPilot Worktree Isolation and Data Safety Design
+# TaskPilot Worktree Isolation, Runtime Control, and Data Safety Design
 
 [中文](DESIGN.md) · [Back to README](README.en.md) · [Guide](GUIDE.en.md)
 
-This document explains how TaskPilot isolates task execution inside the same Git repository and what that means for the user's worktree, remote, and local data. Here, “safety” means workflow isolation, protection against accidental overwrites, and preservation of failure state. It does not mean encryption, access control, backup, or disaster recovery.
+This document explains how TaskPilot isolates task execution inside the same Git repository, controls waiting-process shutdown and recovery, and what that means for the user's worktree, remote, and local data. Here, “safety” means workflow isolation, protection against accidental overwrites, and preservation of failure state. It does not mean encryption, access control, backup, or disaster recovery.
 
 ## 1. Design Goals
 
@@ -13,6 +13,8 @@ TaskPilot needs the Git remote to claim tasks and publish status, but it must no
 - Perform task file edits, verification, and business commits in TaskPilot's own linked worktree.
 - Do not move the primary worktree's HEAD, current branch, index, modified files, staged files, or untracked files during the task lifecycle.
 - Share one Python core across Qoder, Cursor, and future hosts without relying on private IDE APIs.
+- Bind stop signals to a session generation; stale loops, requests, and runtime records must never control a new session.
+- Treat local fast control and Git remote control as complementary, without crossing current-task or host-agent execution boundaries.
 
 ## 2. Two Modes
 
@@ -48,6 +50,10 @@ For a normal primary worktree:
     ├── taskpilot/                     # Local runtime state; never committed
     │   ├── session.json               # Session and isolated workspace metadata
     │   ├── runner.lock
+    │   ├── runtime.json               # Waiting-process identity, generation, and heartbeat
+    │   ├── runtime.lock               # Cross-process registration, heartbeat, and teardown lock
+    │   ├── control.json               # Local stop / abort request
+    │   ├── control-ack.json           # One-time acknowledgement for that request
     │   ├── hook.sha256
     │   ├── worktrees/<uuid>/          # TaskPilot linked worktree
     │   └── hooks/<uuid>/post-commit   # TaskPilot-private hook
@@ -87,6 +93,12 @@ The agent should:
 
 The primary worktree's `taskpilot/status.md` may show stale state while tasks run. The active queue reads status from the private worktree and synchronizes it through the remote.
 
+### Session Generations and Runtime Identity
+
+Every new session creates a unique `run_id`; resuming an existing active session keeps its value. `activate` returns it, and the host loop should pass it explicitly to later commands such as `claim`, `complete`, and `wait` through `--run-id`. Command entry points reject mismatched generations. Loops also recheck after Git synchronization, before publishing a claim, and before writing state, preventing an old process without an explicit ID from modifying a new session. A failed check returns `session.stale`; the old loop must exit without deactivating the new session.
+
+`wait` can register only while `session.json` remains active with the same `run_id`. `runtime.json` stores the PID, process creation time, executable, host, phase, heartbeat, and generation. Registration, heartbeat updates, and unregistration acquire `runtime.lock` before checking the session and ownership and updating the file. This prevents two processes from registering successfully at the same time, using a nonblocking byte lock on Windows and `flock` on POSIX. Only one verified waiting process may own the runtime record at a time.
+
 ### Remote Communication
 
 The private branch exists only locally. TaskPilot pushes with:
@@ -99,6 +111,21 @@ The remote therefore sees ordinary commits on the user's existing branch, not `t
 
 Status publication uses a temporary index, `commit-tree`, and `update-ref`; it never clears or rebuilds the primary worktree's index. Compare-and-swap rejects stale status when the remote advances.
 
+### Stop and Abort Control
+
+TaskPilot uses both local files and precise Git commit signals with different responsibilities:
+
+| Command | Local channel | Git channel | Execution boundary |
+| --- | --- | --- | --- |
+| `stop` | Writes a stop request with `request_id` for the current `run_id` | Publishes `Taskpilot: stop` | Idle `wait` returns `stopped`; the current task may finish or fail before the loop exits |
+| `stop --force` | Requests a stop, verifies and terminates the registered `wait` process tree, and writes a `terminated` ACK after successful termination | Publishes `Taskpilot: stop` | Targets only that `wait` root; does not actively select agents, IDEs, or unrelated Python processes |
+| `abort` | Writes an abort request for the current `run_id` | Publishes `Taskpilot: abort` | Idle `wait` returns `aborted`; the current task is not interrupted and no process is killed directly |
+| `resume` | Removes the current generation's request and ACK | Publishes `Taskpilot: resume` | Resumes the queue, not an exited waiting process |
+
+The waiting loop checks local requests at polling boundaries and during sleep in 0.25-second slices. It writes a one-time ACK keyed by `request_id`, so an old request cannot trigger repeatedly. Git calls remain bounded by `git.timeout_seconds` (30 seconds by default, range 5..600), so fast local stop does not promise to interrupt an active Git subprocess.
+
+Force stop accepts only a registered object with `manager=taskpilot`, `kind=wait`, a matching generation, and matching PID, creation time, and executable. It rejects the current process, its parent, and unsafe PIDs. Windows uses `taskkill /T` on the verified root process tree; POSIX sends `SIGTERM` and escalates to `SIGKILL` after a timeout. Only the root receives full identity validation; descendants are included through operating-system process-tree relationships. Identity validation reduces PID-reuse and accidental-termination risks but is not an operating-system security boundary. Remote `abort` can only be read by another machine during its next synchronization; the sending machine cannot terminate remote processes directly. Canceling an agent model loop still requires the host's Stop button.
+
 ### Deactivation and Cleanup
 
 An isolated worktree is removed only when all of these conditions hold:
@@ -108,6 +135,9 @@ An isolated worktree is removed only when all of these conditions hold:
 - The private branch has no ahead or behind commits relative to upstream.
 - The private hook still matches TaskPilot's recorded hash.
 - The runtime path contains no symbolic links.
+- The current generation has no running, unresponsive, unverified, stale, or invalid waiting process.
+
+`deactivate` checks runtime state under `runtime_guard` both before and after Git synchronization, then rechecks the generation before deleting the session. This prevents a newly registered waiting process from being removed during synchronization. It returns `runner.active` if a waiting process remains or the lock is occupied. Even when the session is already inactive, `cleanup` returns `preserved` with `reason=runtime.active` if an abnormal runtime record remains.
 
 For a dirty worktree or unsynchronized commits, `deactivate` reports an error and preserves the session; `cleanup` returns `preserved` with a reason. When cleanup is invoked from inside the isolated worktree, TaskPilot first switches to the user's primary worktree to avoid directory-in-use deletion failures.
 
@@ -148,7 +178,8 @@ TaskPilot does not automatically merge remote task results back into the primary
 | Existing user hooks | Not overwritten; TaskPilot initialization commits, worktree creation, and pushes temporarily disable them | User-initiated Git commands may still trigger the user's own hooks |
 | Uncommitted private worktree state | A dirty worktree blocks deactivation and cleanup | This is not a backup; manually deleting `.git/taskpilot` or forcing removal loses the state |
 | Unsynchronized commits | Ahead/behind checks block deletion | Crashes, power loss, and forced cleanup are outside the guarantee |
-| Session metadata | Stored only in local `.git/taskpilot/session.json`, with repository, common-dir, branch, and path-boundary validation | Modifiable by users with local permissions; not encrypted |
+| Session metadata | Stored only in local `.git/taskpilot/session.json`, with repository, common-dir, branch, path-boundary, and `run_id` validation | Modifiable by users with local permissions; not encrypted |
+| Local control and process identity | Requests are isolated by generation and `request_id`; force stop verifies registration ownership, PID, creation time, and executable | Local files can be modified by privileged users; no guarantee against cancellation races, remote process termination, or agent model-loop interruption |
 | Tasks and status | Shared through Git with task digests and a claim handshake to prevent duplicate execution | Remote repository readers can access them according to their permissions; Git does not encrypt content |
 | Hook integrity | Hash validation prevents accidental removal of a modified managed hook | Protects against mistakes, not malicious local tampering |
 
@@ -163,6 +194,25 @@ Key `status` fields:
 - `branch`: the active execution branch, usually a private `taskpilot/...` branch in isolation mode.
 - `clean`: whether the active execution worktree is clean.
 - `user_worktree_clean`: whether the user's primary worktree is clean. This is informational, not a startup blocker in isolation mode.
+- `control_signal=run|stop|abort`: the latest precise control signal in Git first-parent history; publishing `resume` displays `run`.
+- `run_id`: the active session generation; loop commands must reuse the value returned by `activate`.
+- `runner_state`: the current generation's waiting-process state; see the table below.
+- `stop_mode`, `stop_request_id`, `stop_requested_at`: the current generation's local stop or abort request.
+- `stop_ack`, `stop_ack_at`: the one-time acknowledgement matching the request ID: `stopped` for a normal stop, `aborted` for abort, or `terminated` for force stop.
+`stop` / `abort` command responses also include:
+
+- `local_requested`, `stop_request_id`: whether a local request was written for the current generation and its request ID.
+- `force_result`, `force_pid`, `force_reason`: the `stop --force` outcome, present only for `--force` when relevant values are available. These are not `status` fields.
+
+| `runner_state` | Meaning | Action |
+| --- | --- | --- |
+| `unregistered` | No runtime file exists | No waiting process is registered |
+| `running` | Identity matches and the heartbeat is at most 30 seconds old | The waiting process is active |
+| `unresponsive` | Identity matches but the heartbeat is older than 30 seconds | Inspect the host or Git blocking; do not delete runtime state directly |
+| `stopped` | The process exited or was force-terminated | Deactivation or recovery may proceed |
+| `unverified` | The PID exists, but its identity cannot be verified or does not match | Preserve state and inspect manually; force stop is forbidden |
+| `stale` | The runtime belongs to another `run_id` | Exit the old command without controlling the new session |
+| `invalid` | The runtime file is corrupt or its PID is invalid | Preserve state and inspect manually |
 
 When configured for `worktree` but not yet activated, `stop` / `resume` publish only the remote signal, report `local_applied=false`, and do not move the user's HEAD. In this state, `status.stopped` reads the fetched upstream so `/taskpilot start` can resume a remotely stopped queue first.
 
@@ -175,6 +225,11 @@ Common protection results:
 | `worktree.dirty` | The private worktree still contains work | Preserve it; finish or hand off the work before deactivation |
 | `worktree.unpublished` | The private worktree has unsynchronized commits | Check and synchronize the remote; do not force deletion |
 | `hook.modified` | The private hook was modified | Inspect it manually before proceeding |
+| `session.stale` | The command or loop belongs to an older generation | Exit the old loop without controlling the new session |
+| `runner.active` | A waiting process remains, or another process is updating runtime state | Stop normally first; use `stop --force` when necessary |
+| `runner.force_failed` | Force stop was rejected by a safety rule or termination failed | Inspect the reason in the error message and verify manually before proceeding |
+| `runtime.active` | `cleanup` found runtime state that must be preserved | Stop and confirm waiting-process exit before cleanup |
+| `git.timeout` | A Git subprocess reached its configured limit | Inspect network and credentials; local stop cannot interrupt the active call |
 
 ## 8. Compatibility Conclusion
 
