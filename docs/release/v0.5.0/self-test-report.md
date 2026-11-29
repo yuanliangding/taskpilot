@@ -195,7 +195,7 @@ Plugin "taskpilot" is valid and ready to install.
 
 ## 5. 截图与原始日志附件
 
-证据归档目录：[docs/release/v0.5.0/](docs/release/v0.5.0/)。该目录纳入 Git 管理，但不会进入插件 ZIP。
+证据归档目录：[当前版本目录](./)。该目录纳入 Git 管理，但不会进入插件 ZIP。
 
 ### 截图清单
 

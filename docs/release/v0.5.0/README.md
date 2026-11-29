@@ -2,7 +2,7 @@
 
 - 插件：TaskPilot Agent任务精灵
 - 版本：v0.5.0
-- 自测报告：[../../../self-test-report.md](../../../self-test-report.md)
+- 自测报告：[self-test-report.md](self-test-report.md)
 - 发布包：`dist/taskpilot-qoder-0.5.0.zip`
 - SHA-256：`7467a39fdb87f68a11fb3fcfb1f0ab6d6e17c6bc2b9cc04afb93853e19d321f4`
 
