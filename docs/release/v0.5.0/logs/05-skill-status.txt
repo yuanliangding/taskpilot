@@ -1,0 +1,6 @@
+Qoder result.is_error = false
+结论：本项目尚未初始化 TaskPilot。
+未做任何修改：没有创建文件、没有初始化、没有提交或推送。
+临时项目 FILES = ['.git']
+核心 status 退出码 = 2
+error.code=config.missing message=缺少配置：taskpilot/config.toml

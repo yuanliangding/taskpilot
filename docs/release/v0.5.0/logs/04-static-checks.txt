@@ -1,0 +1,6 @@
+All checks passed!
+0 errors, 0 warnings, 0 informations
+Components loaded successfully:
+  - skills (1)
+  - commands (1)
+Plugin "taskpilot" is valid and ready to install.

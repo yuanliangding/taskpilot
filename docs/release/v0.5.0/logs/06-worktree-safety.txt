@@ -1,0 +1,4 @@
+2 passed in 87.28s
+reason = worktree.dirty / worktree.unpublished
+dirty_worktree = preserved
+unpublished_commit = preserved
