@@ -1,10 +1,11 @@
 Continuous polling regression for v0.5.0.
 
 $ python -m pytest -q tests/test_taskpilot_core.py -k wait
-7 passed, 118 deselected in 81.21s (0:01:21)
+8 passed, 119 deselected in 211.76s (0:03:31)
 
 Verified behavior:
 - wait --until-task returns ready when an executable task exists.
 - wait --until-task returns stopped after a remote stop signal.
+- wait --until-task detects a task appended to the remote queue while idle.
 - wait --until-task rejects simultaneous --minutes.
 - Skill and command documentation require continuous polling while idle.

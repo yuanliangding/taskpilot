@@ -104,6 +104,23 @@ def status_rows(repo: Path) -> list[Any]:
     return core.parse_status(repo / "docs/tasks/status.md")
 
 
+def idle_queue_with_one_completed_task(remote: Path, tmp_path: Path) -> tuple[Path, Path]:
+    repo = clone(remote, "worker", tmp_path)
+    writer = clone(remote, "writer", tmp_path)
+    tasks = writer / "docs/tasks/tasks.md"
+    tasks.write_text("# tasks\nTASK-0001 | 第一个任务\n", encoding="utf-8")
+    commit(writer, "test: keep one initial task")
+    git(writer, "push")
+    git(repo, "pull", "--rebase")
+    activate(repo)
+    assert core.claim(args(repo, "claim"))["task"] == "TASK-0001"
+    (repo / "result.txt").write_text("done\n", encoding="utf-8")
+    commit(repo, "feat: complete initial task", "Taskpilot-Task: TASK-0001")
+    core.complete(args(repo, "complete", task="TASK-0001", note="验证通过"))
+    assert core.claim(args(repo, "claim"))["result"] == "idle"
+    return repo, writer
+
+
 class TestFormats:
     def test_task_and_status_round_trip(self, tmp_path: Path) -> None:
         tasks = tmp_path / "tasks.md"
@@ -1265,6 +1282,59 @@ class TestLifecycle:
         git(writer, "push")
 
         assert core.wait_for_tasks(args(repo, "wait", until_task=True))["result"] == "stopped"
+
+    def test_wait_until_task_detects_remote_task_added(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo, writer = idle_queue_with_one_completed_task(remote, tmp_path)
+        added = False
+
+        def add_remote_task(_seconds: float) -> None:
+            nonlocal added
+            assert not added, "持续轮询应在发现新任务后返回 ready"
+            added = True
+            git(writer, "pull", "--rebase")
+            tasks = writer / "docs/tasks/tasks.md"
+            tasks.write_text(
+                tasks.read_text(encoding="utf-8") + "TASK-0002 | 你好，这只是一个测试用的问候。\n",
+                encoding="utf-8",
+            )
+            commit(writer, "test: add remote greeting task")
+            git(writer, "push")
+
+        monkeypatch.setattr(core.time, "sleep", add_remote_task)
+
+        result = core.wait_for_tasks(args(repo, "wait", until_task=True))
+
+        assert added
+        assert result["result"] == "ready"
+        assert result["total"] == 2 and result["待执行"] == 1 and result["已完成"] == 1
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0002"
+
+    def test_stop_then_start_resumes_continuous_polling(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo, writer = idle_queue_with_one_completed_task(remote, tmp_path)
+        stopped = core.stop_project(args(repo, "stop"))
+        assert stopped["result"] == "stopped" and stopped["local_applied"] == "true"
+        git(writer, "pull", "--rebase")
+        tasks = writer / "docs/tasks/tasks.md"
+        tasks.write_text(
+            tasks.read_text(encoding="utf-8") + "TASK-0002 | 你好，这只是一个测试用的问候。\n",
+            encoding="utf-8",
+        )
+        commit(writer, "test: add task while stopped")
+        git(writer, "push")
+
+        assert core.wait_for_tasks(args(repo, "wait", until_task=True))["result"] == "stopped"
+
+        resumed = core.resume_project(args(repo, "resume"))
+        assert resumed["result"] == "resumed" and resumed["local_applied"] == "true"
+        assert core.activate(args(repo, "activate"))["result"] == "active"
+        result = core.wait_for_tasks(args(repo, "wait", until_task=True))
+        assert result["result"] == "ready"
+        assert result["total"] == 2 and result["待执行"] == 1 and result["已完成"] == 1
+        assert core.claim(args(repo, "claim"))["task"] == "TASK-0002"
 
     def test_wait_until_task_rejects_minutes_option(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)

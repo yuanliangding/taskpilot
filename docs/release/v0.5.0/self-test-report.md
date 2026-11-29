@@ -38,6 +38,8 @@
 | 5 | 静态检查与插件校验 | 通过 |
 | 6 | 边界与异常场景 | 通过 |
 | 7 | 单次启动后的持续轮询与停止信号 | 通过 |
+| 8 | 远端动态新增任务与停止后重启 | 通过 |
+| 9 | 显式停止、停止后重启与远端停止信号 | 通过 |
 
 ## 4. 测试用例
 
@@ -168,7 +170,7 @@ error.code=config.missing message=缺少配置：taskpilot/config.toml
 
 **实际结果**
 
-完整测试按测试类分组执行，合计 `242 passed, 7 skipped`，退出码均为 0。7 个跳过项均为 Windows 未启用符号链接创建权限的测试。脏 worktree 停用/清理测试通过，保留 `partial.txt` 和会话。未推送隔离提交测试通过，返回 `worktree.unpublished` 并保留工作区与提交。
+完整回归基线按测试类分组执行，合计 `242 passed, 7 skipped`，退出码均为 0。本次新增的 2 个远端任务与停止后重启用例已单独通过，见 4.8。7 个跳过项均为 Windows 未启用符号链接创建权限的测试。脏 worktree 停用/清理测试通过，保留 `partial.txt` 和会话。未推送隔离提交测试通过，返回 `worktree.unpublished` 并保留工作区与提交。
 
 **测试日志**
 
@@ -261,14 +263,15 @@ unpublished_commit = preserved
 
 **实际结果**
 
-专项测试结果为 `7 passed, 118 deselected`，退出码为 0。新增的 3 个持续轮询用例均通过；原有 4 个等待用例保持通过。Skill 与命令文档已同步为单次启动后持续轮询。
+专项测试结果为 `8 passed, 119 deselected`，退出码为 0。新增的持续轮询用例均通过；原有等待用例保持通过。Skill 与命令文档已同步为单次启动后持续轮询。
 
 **测试日志**
 
 ```text
-7 passed, 118 deselected in 81.21s (0:01:21)
+8 passed, 119 deselected in 211.76s (0:03:31)
 ready_when_task_available = passed
 remote_stop_detected = passed
+remote_task_added = passed
 until_task_with_minutes = rejected
 skill_uses_until_task = verified
 command_uses_until_task = verified
@@ -277,6 +280,77 @@ command_uses_until_task = verified
 **截图证据**
 
 ![TaskPilot 任务完成后持续等待新任务](screenshots/04-task-execution-result.png)
+
+### 4.8 远端动态新增任务与停止后重启
+
+**测试目标**
+
+验证队列空闲时远端新增 `TASK-0002` 会被持续轮询自动发现并领取；显式 `stop` 后新增任务不会被领取，再次执行 `start` 对应流程后恢复持续轮询。
+
+**操作步骤**
+
+1. 准备仅包含一个已完成任务的空闲队列。
+2. 启动 `wait --until-task`，在轮询间隔从另一克隆追加 `TASK-0002 | 你好，这只是一个测试用的问候。` 并推送。
+3. 验证等待返回 `ready`，随后 `claim` 领取 `TASK-0002`。
+4. 执行 `stop`，在停止期间追加同样的远端任务，验证等待返回 `stopped`。
+5. 执行 `resume` 与 `activate`（对应 `/taskpilot start` 的重启流程），再次等待并领取 `TASK-0002`。
+
+**预期结果**
+
+运行中新增任务自动返回 `ready` 并可领取；停止期间只返回 `stopped`；重启后恢复 `ready` 并可领取，队列统计正确。
+
+**实际结果**
+
+两个新增用例全部通过，结果为 `2 passed, 125 deselected`。运行中新增任务被自动发现并领取；停止期间新增任务未被领取；`resume + activate` 后再次返回 `ready` 并成功领取 `TASK-0002`。
+
+**测试日志**
+
+```text
+2 passed, 125 deselected in 214.52s (0:03:34)
+remote_task_added_while_running = ready_and_claimed
+remote_task_added_while_stopped = stopped
+resume_and_activate = ready_and_claimed
+queue_total = 2
+queue_completed = 1
+queue_pending = 1
+```
+
+**截图证据**
+
+![远端任务列表新增 TASK-0002](screenshots/05-remote-task-queue.png)
+
+![远端状态文件显示任务完成](screenshots/06-remote-task-status.png)
+
+![Qoder 自动领取并完成远端新增任务](screenshots/07-remote-task-auto-execution.png)
+
+### 4.9 显式停止、停止后重启与远端停止信号
+
+**测试目标**
+
+验证 `/taskpilot stop` 能明确停止循环并保留工作区；停止后再次 `/taskpilot start` 能清除停止信号、恢复隔离会话和持续轮询；重新启动后收到远端停止信号时能安全退出。
+
+**操作步骤**
+
+1. 在任务完成后执行 `/taskpilot stop`。
+2. 检查停止信号、进行中任务、会话状态和工作区状态。
+3. 再次执行 `/taskpilot start`，检查主工作区同步、停止信号和隔离会话激活结果。
+4. 从远端发布停止信号，检查循环退出和最终工作区状态。
+
+**预期结果**
+
+停止后 `stopped=true`、无进行中任务、会话返回 `inactive`，工作区保持干净；再次启动后恢复 `active` 并持续轮询；收到远端停止信号后退出循环，不遗留活动会话或隔离工作区。
+
+**实际结果**
+
+`/taskpilot stop` 返回 `stopped=true`，无进行中任务，会话状态为 `inactive`，隔离工作区与主工作区均保持干净。再次 `/taskpilot start` 后，主工作区与 `origin/master` 同步、无停止信号、2 个任务均已完成，隔离会话已激活并进入持续轮询。随后收到远端停止信号，循环退出，最终无活动会话或隔离工作区；主工作区干净但落后远端 10 个提交。期间一次 Git rebase 参数错误已通过同步恢复，未影响主工作区。
+
+**截图证据**
+
+![显式停止结果](screenshots/08-stop-result.png)
+
+![停止后再次启动并恢复轮询](screenshots/09-start-after-stop.png)
+
+![重新启动后收到远端停止信号](screenshots/10-start-remote-stop-result.png)
 
 ## 5. 已知限制
 
@@ -289,7 +363,7 @@ command_uses_until_task = verified
 
 ## 6. 自测结论
 
-本次 v0.5.0 发布包通过结构校验、Qoder 插件校验、隔离安装/卸载、Skill 触发、未初始化只读行为、完整回归测试、静态检查、异常安全测试和单次启动后的持续轮询测试。未发现阻断上架的问题。
+本次 v0.5.0 发布包通过结构校验、Qoder 插件校验、隔离安装/卸载、Skill 触发、状态只读行为、完整回归基线、静态检查、异常安全测试、单次启动后的持续轮询、远端动态新增任务、显式停止和停止后重启测试。未发现阻断上架的问题。
 
 ## 附录 A：测试日志索引
 
@@ -302,3 +376,4 @@ command_uses_until_task = verified
 | `logs/05-skill-status.txt` | Skill 未初始化状态输出（补充证据） |
 | `logs/06-worktree-safety.txt` | worktree 安全保护测试结果 |
 | `logs/07-continuous-polling.txt` | 持续轮询、停止信号与参数互斥测试结果 |
+| `logs/08-remote-task-and-restart.txt` | 远端动态新增任务与停止后重启测试结果 |

@@ -1,0 +1,10 @@
+Remote task addition and stop/start regression for v0.5.0.
+
+$ python -m pytest -q tests/test_taskpilot_core.py -k "remote_task_added or stop_then_start"
+2 passed, 125 deselected in 214.52s (0:03:34)
+
+Verified behavior:
+- TASK-0002 appended while wait --until-task is idle returns ready and can be claimed.
+- TASK-0002 appended after stop returns stopped and is not claimed.
+- resume + activate restores continuous polling and TASK-0002 can be claimed.
+- Queue counts remain total=2, completed=1, pending=1.
