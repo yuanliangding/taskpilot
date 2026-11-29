@@ -57,11 +57,15 @@ Start only once. The queue keeps polling the remote and continues automatically 
 | Conversation command | Purpose |
 | --- | --- |
 | `/taskpilot start` | Start or resume the queue; initializes when needed, resumes first if stopped, then keeps polling the remote |
-| `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
-| `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
+| `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts |
+| `/taskpilot stop` | Publish a prompt local stop request and Git stop signal; deactivate after the wait process exits |
+| `/taskpilot stop --force` | Forcibly terminate a verified TaskPilot `wait` process tree |
+| `/taskpilot abort` | Publish a local/remote abort signal; leave the loop after `wait` returns `aborted` |
 | `/taskpilot resume` | Resume an initialized, stopped queue |
 
-`stop` does not forcibly interrupt the current task. The current task can still finish or fail before the loop exits. Closing the IDE session also stops the loop without losing state. Use `/taskpilot start` or `/taskpilot resume` to continue after stopping.
+Normal `stop` does not forcibly interrupt the current task: it can still finish or fail before the loop exits. An idle wait process usually checks the local request within a 0.25-second slice instead of waiting for the full 60-second poll; a blocking Git operation remains bounded by `git.timeout_seconds`. `stop --force` kills only a TaskPilot-registered `wait` process whose PID, creation time, and executable all match. It does not kill the agent, IDE, or arbitrary Python processes.
+
+`abort` does not kill a process or interrupt the current task either. Another machine can only receive the Git signal; it cannot be terminated directly from this computer. Use the host Stop button to cancel an agent model loop. Closing the IDE stops the loop without losing state; use `/taskpilot start` or `/taskpilot resume` to continue.
 
 ### 4. Add Tasks
 
@@ -99,7 +103,7 @@ These guarantees provide workflow isolation and protection against mistakes, not
 
 `taskpilot/` is dedicated to TaskPilot. It is not a directory for business documentation, system design, or source code. Commit and push the entire directory with the project; do not add it to `.gitignore`. This lets computers and agents collaborate through the same remote queue. Other AI tools should read its `AGENTS.md`, `tasks.md`, and `status.md` before starting work.
 
-Session locks, session metadata, temporary indexes, isolated worktrees, and private hooks live in `.git/taskpilot/` under the Git common dir. They are local-only and must not be committed. For a normal primary worktree this is usually `<repository>/.git/taskpilot/`; if the user is already in a linked worktree, it lives in the shared common dir. Uninstall preserves the project workspace and removes only runtime state verified as TaskPilot-managed, inactive, clean, and synchronized. Active or unknown sessions, dirty worktrees, unsynchronized commits, modified hooks, and symbolic links are preserved and reported.
+Session locks, session metadata, wait-process identity and heartbeat, local stop requests/ACKs, temporary indexes, isolated worktrees, and private hooks live in `.git/taskpilot/` under the Git common dir. They are local-only and must not be committed. For a normal primary worktree this is usually `<repository>/.git/taskpilot/`; if the user is already in a linked worktree, it lives in the shared common dir. Uninstall preserves the project workspace and removes only runtime state verified as TaskPilot-managed, inactive, clean, and synchronized. Active or unknown sessions, dirty worktrees, unsynchronized commits, modified hooks, and symbolic links are preserved and reported.
 
 ## Releasing
 

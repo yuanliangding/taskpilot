@@ -214,23 +214,41 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 | 对话命令 | 作用 |
 | --- | --- |
 | `/taskpilot start` | 启动或继续队列；未初始化时自动创建并仅提交推送初始文件，停止状态下会先恢复；之后持续轮询远端 |
-| `/taskpilot status` | 只读查看分支、工作区、停止信号和任务计数 |
-| `/taskpilot stop` | 发布停止信号，不再开始新任务；空闲时同时停用会话 |
+| `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数 |
+| `/taskpilot stop` | 发布本地快速停止请求和 Git 停止信号；等待进程退出后停用会话 |
+| `/taskpilot stop --force` | 强制终止已验证的 TaskPilot `wait` 进程树 |
+| `/taskpilot abort` | 发布本地/远端中止信号；等待返回 `aborted` 后退出 |
 | `/taskpilot resume` | 恢复已初始化且处于停止状态的队列；未初始化时不会自动创建项目 |
 | `/taskpilot retry TASK-0001` | 重试指定失败任务 |
 
 ### 停止语义
 
-`stop` 不是强制杀进程：
+三种控制方式的目的不同：
 
-1. 立即发布 `Taskpilot: stop` 信号。
-2. 如果当前没有进行中的任务，清理私有 Hook 和会话锁；隔离模式仅在 worktree 干净、已同步且 Hook 未修改时删除 worktree，否则保留现场并报告。
-3. 如果当前任务正在执行，让它继续完成或失败，然后退出循环。
-4. IDE 会话关闭也会停止循环，状态不会丢失。
+| 精灵核心命令 | 行为 | 不做什么 |
+| --- | --- | --- |
+| `stop` | 写入本地停止请求并发布 `Taskpilot: stop`；空闲 `wait` 返回 `stopped`，循环随后停用 | 不中断当前任务，不直接杀进程 |
+| `stop --force` | 发布停止信号，并终止已注册且身份匹配的 TaskPilot `wait` 进程树，返回 `force_result=terminated` | 不杀 Agent、Qoder/Cursor 或任意 Python 进程 |
+| `abort` | 写入本地 abort 请求并发布 `Taskpilot: abort`；空闲 `wait` 返回 `aborted` | 不直接杀进程，不中断当前任务 |
 
-停止后使用 `/taskpilot start` 或 `/taskpilot resume` 即可继续。
+普通 `stop` 的本地请求按 0.25 秒切片检查，因此空闲等待通常不必等满 `loop.poll_seconds`（默认 60 秒）。如果等待进程正阻塞在 Git 子进程中，要等该调用返回或达到 `git.timeout_seconds`（默认 30 秒，可配置为 5..600 秒）。当前任务仍可完成或失败；`abort` 也不会丢弃进行中任务。
 
-`start` 和 `resume` 都是单次启动、持续运行。队列空闲时使用 `wait --until-task` 轮询远端，只在出现可执行任务或收到停止信号时返回；不会因为一轮等待结束而要求再次启动。IDE 会话关闭时循环停止，但持久化状态会保留。
+`stop --force` 在终止前核对 `manager=taskpilot`、`kind=wait`、`run_id`、PID、进程创建时间和可执行文件；拒绝当前进程、父进程、危险 PID、身份变化或非 TaskPilot 注册对象。另一台机器上的 `abort` 只是 Git 控制信号，不能由本机直接终止远端进程。Agent 模型循环仍需宿主 Stop 按钮取消。
+
+`start` 和 `resume` 都是单次启动、持续运行。队列空闲时使用 `wait --until-task` 轮询远端，只在出现可执行任务或收到停止/中止信号时返回；不会因为一轮等待结束而要求再次启动。IDE 会话关闭时循环停止，但持久化状态会保留。停止后使用 `/taskpilot start` 或 `/taskpilot resume` 即可继续。
+
+### 查看运行状态
+
+`status` 中与停止控制相关的字段：
+
+- `control_signal=run|stop|abort`：Git first-parent 历史中的最新精确控制信号。
+- `run_id`：活动会话代际；`activate` 返回该值，循环命令应通过 `--run-id` 复用。
+- `runner_state`：`unregistered` 表示未注册等待进程；`running` 表示身份和心跳有效；`unresponsive` 表示心跳超过 30 秒；`stopped` 表示进程已退出或被强制终止；`unverified` 表示 PID 仍存在但身份不匹配；`stale` 表示 runtime 属于其他代际；`invalid` 表示运行态文件损坏。
+- `stop_mode`、`stop_request_id`、`stop_requested_at`：当前代际的本地停止/中止请求。
+- `stop_ack`、`stop_ack_at`：一次性确认结果，普通停止为 `stopped`，abort 为 `aborted`，强制终止为 `terminated`。
+- `local_requested`、`force_result`、`force_pid`：`stop` 命令是否写入本地请求及强制终止结果。
+
+旧 `run_id` 的命令返回 `session.stale`，不得继续操作新会话。`deactivate` 和 `cleanup` 遇到仍注册的等待进程会返回 `runner.active` 或保留 `runtime.active`，不会删除运行态。
 
 ### 直接使用精灵核心
 
@@ -240,15 +258,18 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 python3 /path/to/taskpilot/scripts/task_runner.py status
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 python3 /path/to/taskpilot/scripts/task_runner.py activate
-python3 /path/to/taskpilot/scripts/task_runner.py claim
-python3 /path/to/taskpilot/scripts/task_runner.py stop
+python3 /path/to/taskpilot/scripts/task_runner.py claim --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py wait --until-task --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py stop --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py stop --force --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py abort --run-id <activate.run_id>
 python3 /path/to/taskpilot/scripts/task_runner.py resume
-python3 /path/to/taskpilot/scripts/task_runner.py deactivate
+python3 /path/to/taskpilot/scripts/task_runner.py deactivate --run-id <activate.run_id>
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
 ```
 
-`stop` / `resume` 通过 Git 空提交发布精确控制信号，不覆盖或清理现场。隔离会话已激活时在私有 worktree 应用本地信号；配置为 `worktree` 但尚未激活时只发布远端信号，不 pull 或移动用户主分支。`in-place` 保持原有本地应用行为。
+`stop` / `abort` / `resume` 通过 Git 空提交发布精确控制信号，不覆盖或清理现场。隔离会话已激活时在私有 worktree 应用本地信号；配置为 `worktree` 但尚未激活时只发布远端信号，不 pull 或移动用户主分支。`in-place` 保持原有本地应用行为。本地运行态位于 Git common dir 的 `.git/taskpilot/`：`runtime.json` 保存等待进程身份与心跳，`runtime.lock` 串行化注册和停用检查，`control.json` 与 `control-ack.json` 保存停止请求和确认；这些文件不提交、不通过 Git 同步。
 
 ## 两阶段领取握手
 

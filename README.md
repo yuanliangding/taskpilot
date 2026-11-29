@@ -57,11 +57,15 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 | 对话命令 | 作用 |
 | --- | --- |
 | `/taskpilot start` | 启动或继续队列；未初始化时自动初始化，停止状态下会先恢复；之后持续轮询远端 |
-| `/taskpilot status` | 只读查看分支、工作区、停止信号和任务计数 |
-| `/taskpilot stop` | 发布停止信号，不再开始新任务；空闲时同时停用会话 |
+| `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数 |
+| `/taskpilot stop` | 发布本地快速停止请求和 Git 停止信号；等待进程退出后停用会话 |
+| `/taskpilot stop --force` | 强制终止已验证的 TaskPilot `wait` 进程树 |
+| `/taskpilot abort` | 发布本地/远端中止信号；等待返回 `aborted` 后退出 |
 | `/taskpilot resume` | 恢复已初始化且处于停止状态的队列 |
 
-`stop` 不会强制中断当前任务：当前任务仍可完成或失败，然后循环退出。IDE 会话关闭也会停止循环，状态不会丢失。停止后使用 `/taskpilot start` 或 `/taskpilot resume` 即可继续。
+普通 `stop` 不会强制中断当前任务：当前任务仍可完成或失败，然后循环退出。空闲等待进程通常在 0.25 秒检查切片内响应本地停止，不必等满 60 秒轮询周期；正在阻塞的 Git 操作仍受 `git.timeout_seconds` 限制。`stop --force` 只杀 TaskPilot 自己注册、且 PID/创建时间/可执行文件均匹配的 `wait` 进程，不杀 Agent、IDE 或其他 Python 进程。
+
+`abort` 也不是杀进程命令，且不会中断当前任务；另一台机器只能收到 Git 信号，不能由本机直接终止。Agent 模型循环仍需点击宿主 Stop 按钮取消。IDE 会话关闭会停止循环且保留状态；之后使用 `/taskpilot start` 或 `/taskpilot resume` 继续。
 
 ### 4. 写入任务
 
@@ -99,7 +103,7 @@ Qoder 默认使用 `project` 作用域，只对当前项目可见。显式添加
 
 `taskpilot/` 是 TaskPilot 专用目录，不是业务文档、系统设计或代码目录。请将整个目录随项目提交并推送，不要加入 `.gitignore`，这样不同电脑和 Agent 才能通过同一远端队列协作。其他 AI 工具开始工作前应先读取其中的 `AGENTS.md`、`tasks.md` 和 `status.md`。
 
-会话锁、会话元数据、临时索引、隔离 worktree 和私有 Hook 位于 Git common dir 的 `.git/taskpilot/`，只存在本地，不应提交。普通主工作区通常就是 `<仓库>/.git/taskpilot/`；用户本身使用 linked worktree 时则位于共享 common dir。卸载会保留整个项目工作目录，并只清理可确认由 TaskPilot 管理、未活动、干净且已同步的运行态；活动会话、未知会话、脏工作区、未同步提交、被手改的 Hook 或符号链接会保留并提示。
+会话锁、会话元数据、等待进程身份与心跳、本地停止请求/ACK、临时索引、隔离 worktree 和私有 Hook 位于 Git common dir 的 `.git/taskpilot/`，只存在本地，不应提交。普通主工作区通常就是 `<仓库>/.git/taskpilot/`；用户本身使用 linked worktree 时则位于共享 common dir。卸载会保留整个项目工作目录，并只清理可确认由 TaskPilot 管理、未活动、干净且已同步的运行态；活动会话、未知会话、脏工作区、未同步提交、被手改的 Hook 或符号链接会保留并提示。
 
 ## 发布
 

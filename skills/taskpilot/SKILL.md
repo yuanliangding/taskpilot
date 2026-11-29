@@ -3,7 +3,7 @@ name: taskpilot
 description: 执行 Git 同步的 Vibe Coding 任务队列。用户要求启动、继续、停止、重试 TaskPilot，或要求依次完成项目配置的远程任务时使用。
 description_zh: 在当前对话中认领、实施并同步任务，不启动独立 Agent。
 user-invocable: true
-argument-hint: "[status|start|stop|resume|retry TASK-0001]"
+argument-hint: "[status|start|stop|stop --force|abort|resume|retry TASK-0001]"
 ---
 
 # TaskPilot 任务执行工作流
@@ -18,26 +18,29 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 2. 执行 `status`。缺少 `taskpilot/config.toml` 时先不修改项目；`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化。
 3. 自动初始化前确认：当前分支不是 detached HEAD、已跟踪 `origin` upstream、没有尚未推送的本地提交、已配置 Git 作者身份、没有进行中的 Git 操作。已初始化项目启动前确认分支与 Git 状态正常，并跟踪配置的 remote。TaskPilot 托管文件必须没有未提交改动；与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。已有用户 Hook 不会被覆盖或触发。不代用户 stash、提交或清理这些阻断。
 4. 配置缺失且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；只提交初始文件，不代提交无关改动。成功后重新执行 `status`。若远端已更新且工作区仍有改动，同步会暂停以避免覆盖现场。
-5. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数或 `start` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，然后进入循环。
+5. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数或 `start` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，保存返回的 `run_id`，然后进入循环；本轮所有会话命令都追加 `--run-id <run_id>`。
 
 ## 启动、停止与恢复
 
-- `start` 或无参数：未初始化时先执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入持续循环。空闲时执行 `wait --until-task`，不因暂无任务结束本轮。
-- `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入持续循环。
-- `status`：只执行 `status`，不激活、不领取。
-- `stop`：先执行 `stop` 发布精确停止信号，再执行 `status`。若 `current=-`，继续 `deactivate`；若有进行中任务，不中断它，待其完成或失败后由循环执行 `deactivate` 并退出。
-- `retry TASK-0001`：按任务参数执行 `retry`，然后重新进入循环。
+- `start` 或无参数：未初始化时先执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入持续循环。保存 `activate` 的 `run_id`；空闲时执行带该 `--run-id` 的 `wait --until-task`，不因暂无任务结束本轮。
+- `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入持续循环，同样保存并使用本轮 `run_id`。
+- `status`：只执行 `status`，不激活、不领取。关注 `control_signal`、`run_id`、`runner_state`、`stop_mode` 和 `stop_ack`。
+- `stop`：执行 `stop --run-id <run_id>`，再执行 `status`。本地等待进程通常在 0.25 秒检查切片内收到请求并返回 `stopped`，随后由循环停用。若 `current=-` 且 `runner_state` 为 `unregistered` 或 `stopped`，可执行 `deactivate --run-id <run_id>`；若仍在运行则报告已请求停止，不强行停用。当前任务不中断，待其完成或失败后退出。
+- `stop --force`：仅在用户明确要求强制停止时执行 `stop --force --run-id <run-id>`，再查看 `status`。它只终止已验证的 TaskPilot `wait` 进程及其子进程，不杀 Agent、Qoder/Cursor 或任意 Python 进程。
+- `abort`：执行 `abort --run-id <run_id>` 发布 `Taskpilot: abort`；等待返回 `aborted` 后按停止流程退出。它不直接杀死进程，也不中断当前任务。
+- `retry TASK-0001`：按任务参数执行带本轮 `--run-id` 的 `retry`，然后重新进入循环。
 
 ## 循环
 
-1. 执行 `claim`，读取单行 `key=value` 输出。
+1. 执行 `claim --run-id <run_id>`，读取单行 `key=value` 输出。
 2. `claimed`：精灵核心已完成“登记推送、认领推送”，此时才按返回的任务描述实施并运行目标项目自己的验证。任何登记或认领推送失败都不得开始实施。若输出含 `workspace`，立即切换到该目录；它是 `worktree` 隔离模式的任务文件修改、验证和提交位置，不得改回用户主工作区实施。
 3. 在 `workspace` 中精确暂存本任务文件，业务提交必须包含 `Taskpilot-Task: <任务ID>`；受管 Hook 负责推送和拉取。完成后返回主工作区，或继续用 `--repo <主仓库>` 调用精灵核心。
-4. 执行 `complete <任务ID> --note <验证说明>`，随后继续 `claim`。
-5. `idle`：执行 `wait --until-task`，在同一轮启动流程中持续轮询远端。该命令只在出现可执行任务（`ready`）或收到停止信号（`stopped`）时返回；`ready` 后重新 `claim`。不得在空闲时结束本轮或要求用户再次执行 `start`。路由时间窗口由精灵核心依据 `next_retry_after` 处理。
-6. `stopped`：执行 `deactivate` 并退出。停止只阻止开始新任务，不中断当前任务。
+4. 执行 `complete <任务ID> --note <验证说明> --run-id <run_id>`，随后继续 `claim`。
+5. `idle`：执行 `wait --until-task --run-id <run_id>`，在同一轮启动流程中持续轮询远端。该命令只在出现可执行任务（`ready`）或收到停止/中止信号（`stopped` / `aborted`）时返回；`ready` 后重新 `claim`。不得在空闲时结束本轮或要求用户再次执行 `start`。路由时间窗口由精灵核心依据 `next_retry_after` 处理。
+6. `stopped` / `aborted`：执行 `deactivate --run-id <run_id>` 并退出。停止只阻止开始新任务，不中断当前任务。
 7. 遇到退出码 4 或 `task.contended`：重新同步并检查状态，不重复实施；若当前任务仍可完成则继续 `complete`，否则执行 `release <任务ID>` 释放为待执行。唯一登记属于其他工具时等待，不抢占。
-8. 遇到 `task.changed`、`routing.changed`、`session.invalid` 或实施失败时，不得直接停止或停用会话。先同步并核对准绳：任务描述未变且现有提交仍有效时，重试 `complete`；无法安全完成时执行 `release <任务ID>`，保留未提交现场并继续 `claim`。`release` 持续 contended 时等待后重试，只有持久 Git 阻塞才报告具体错误。
+8. 遇到 `session.stale` 说明会话代际已更新：立即退出旧循环，不使用旧 `run_id` 操作新会话。遇到 `runner.active` 时保留现场并报告，不删除运行态。
+9. 遇到 `task.changed`、`routing.changed`、`session.invalid` 或实施失败时，不得直接停止或停用会话。先同步并核对准绳：任务描述未变且现有提交仍有效时，重试 `complete`；无法安全完成时执行 `release <任务ID>`，保留未提交现场并继续 `claim`。`release` 持续 contended 时等待后重试，只有持久 Git 阻塞才报告具体错误。
 
 ## 安全约束
 
@@ -48,7 +51,8 @@ argument-hint: "[status|start|stop|resume|retry TASK-0001]"
 - 不使用 `git add -A`，不 stash、restore、clean、强推或自动解决冲突。
 - `worktree` 隔离模式下只操作 `claim` 返回的 `workspace`；不修改用户主工作区文件、index 或 HEAD。首次 `init --commit` 会在主工作区创建 TaskPilot 初始提交，但不提交无关改动。
 - 不把任务结果自动合并回用户主工作区；主目录状态可能暂时陈旧，由用户稍后自行 pull/rebase 并处理冲突。
-- 停用或清理遇到 `worktree.dirty`、`worktree.unpublished`、`hook.modified` 或符号链接时保留现场，不强制删除。
+- 停用或清理遇到 `runner.active`、`worktree.dirty`、`worktree.unpublished`、`hook.modified` 或符号链接时保留现场，不强制删除。
+- 远程 `abort` 只是跨机器控制信号，不能直接终止另一台机器上的进程；Agent 模型循环仍需宿主 Stop 按钮取消。
 - 不伪造门禁结果；验证以目标项目规则和真实命令输出为准。
 - IDE 会话关闭时循环停止，下次调用从持久化状态继续。
 - 不依赖宿主 Stop Hook 维持循环。

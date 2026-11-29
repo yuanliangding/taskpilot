@@ -11,6 +11,9 @@
 - 隔离会话保存工作区和分支元数据，`status` 与 `claim` 返回执行目录，停用和清理增加脏工作区及未同步提交保护。
 - 补充用户 Hook 隔离、主工作区 HEAD/index/文件保护、远端同步、故障现场保留和工作目录占用回归测试。
 - 精灵核心新增 `wait --until-task`，持续轮询远端直到出现可执行任务或收到停止信号。
+- Git 子进程新增可配置超时，等待进程新增运行身份、心跳和本地停止请求/ACK；普通 `stop` 通常在 0.25 秒检查切片内唤醒空闲等待。
+- 新增 `stop --force`，只终止通过 PID、创建时间、可执行文件和 TaskPilot 所有权验证的等待进程树。
+- 新增远程 `Taskpilot: abort` 与 `abort` 命令，等待和认领流程明确返回 `aborted`，当前任务仍可安全收尾。
 
 ### Changed
 
@@ -18,10 +21,13 @@
 - TaskPilot 的初始化提交、worktree 创建和所有推送通道临时禁用用户 Hook，不覆盖或触发用户已有 Hook。
 - 中英文 README、GUIDE、Skill、命令和初始化目录说明补充隔离模式、执行目录、同步边界与安全限制。
 - `/taskpilot start` 和 `resume` 改为单次启动后持续轮询，空闲时不再结束本轮并要求重新启动。
+- 会话命令统一校验 `run_id` 代际，旧循环返回 `session.stale`；`deactivate` 和 `cleanup` 在等待进程仍注册时保留运行态。
+- `status` 新增控制信号、运行状态、停止请求与 ACK 字段；中英文 README、GUIDE、Skill 和命令说明补齐停止、强制停止、abort 与安全边界。
 
 ### Security
 
 - 隔离工作区只有在干净、与 upstream 完全同步、私有 Hook 散列一致且路径不含符号链接时才允许删除；否则保留会话和现场。
+- 强制停止拒绝当前/父进程、危险 PID、身份变化和非 TaskPilot runtime；远程 abort 不直接终止进程，Agent 模型循环仍需宿主 Stop 取消。
 - 工作区隔离保障不扩展到加密、备份、防恶意篡改或灾难恢复，文档明确远端与本地数据的权限边界。
 
 ### Changed

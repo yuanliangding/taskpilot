@@ -214,23 +214,41 @@ The description file can be a complete Markdown document with background, goals,
 | Conversation command | Purpose |
 | --- | --- |
 | `/taskpilot start` | Start or resume the queue; initializes by committing and pushing only initial files, then resumes first if stopped and keeps polling the remote |
-| `/taskpilot status` | Read-only view of the branch, working tree, stop signal, and task counts |
-| `/taskpilot stop` | Publish a stop signal so no new tasks start; deactivate the session when idle |
+| `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts |
+| `/taskpilot stop` | Publish a prompt local stop request and Git stop signal; deactivate after the wait process exits |
+| `/taskpilot stop --force` | Forcibly terminate a verified TaskPilot `wait` process tree |
+| `/taskpilot abort` | Publish a local/remote abort signal; leave the loop after `wait` returns `aborted` |
 | `/taskpilot resume` | Resume an initialized, stopped queue; does not initialize a new project |
 | `/taskpilot retry TASK-0001` | Retry a failed task |
 
 ### Stop Semantics
 
-`stop` does not forcibly kill a process:
+The three control modes serve different purposes:
 
-1. It immediately publishes the `Taskpilot: stop` signal.
-2. If no task is running, remove the private hook and session lock. In isolation mode, remove the worktree only when it is clean, synchronized, and its hook is unmodified; otherwise preserve and report the scene.
-3. If a task is running, it lets the task finish or fail before leaving the loop.
-4. Closing the IDE session also stops the loop without losing state.
+| Spirit core command | Behavior | Does not |
+| --- | --- | --- |
+| `stop` | Write a local stop request and publish `Taskpilot: stop`; idle `wait` returns `stopped`, then the loop deactivates | Interrupt the current task or kill a process directly |
+| `stop --force` | Publish the stop signal and terminate the registered, identity-matched TaskPilot `wait` process tree, reporting `force_result=terminated` | Kill the agent, Qoder/Cursor, or arbitrary Python processes |
+| `abort` | Write a local abort request and publish `Taskpilot: abort`; idle `wait` returns `aborted` | Kill a process directly or interrupt the current task |
 
-After stopping, use `/taskpilot start` or `/taskpilot resume` to continue.
+Normal `stop` checks the local request in 0.25-second slices, so idle waits usually do not last the full `loop.poll_seconds` interval (60 seconds by default). If the wait process is blocked in a Git subprocess, it must return or reach `git.timeout_seconds` (30 seconds by default, configurable from 5 to 600). The current task may still finish or fail, and `abort` does not discard an in-progress task.
 
-Both `start` and `resume` run continuously after one invocation. While idle, the queue uses `wait --until-task` to poll the remote and returns only when an executable task appears or a stop signal is received. It does not end a cycle and ask you to start again. Closing the IDE session stops the loop but preserves persistent state.
+Before forced termination, `stop --force` verifies `manager=taskpilot`, `kind=wait`, `run_id`, PID, process creation time, and executable. It rejects the current process, parent process, unsafe PIDs, changed identities, and objects not registered by TaskPilot. An `abort` published on another machine is only a Git control signal and cannot directly terminate the remote process. Use the host Stop button to cancel an agent model loop.
+
+Both `start` and `resume` run continuously after one invocation. While idle, the queue uses `wait --until-task` to poll the remote and returns only when an executable task appears or a stop/abort signal is received. It does not end a cycle and ask you to start again. Closing the IDE session stops the loop but preserves persistent state. After stopping, use `/taskpilot start` or `/taskpilot resume` to continue.
+
+### Inspect Runtime State
+
+`status` fields related to stop control:
+
+- `control_signal=run|stop|abort`: the latest exact control signal in Git first-parent history.
+- `run_id`: the active session generation returned by `activate`; loop commands should reuse it through `--run-id`.
+- `runner_state`: `unregistered` means no wait process is registered; `running` means identity and heartbeat are valid; `unresponsive` means the heartbeat is older than 30 seconds; `stopped` means the process exited or was forcibly terminated; `unverified` means the PID exists but its identity does not match; `stale` means the runtime belongs to another generation; `invalid` means the runtime file is damaged.
+- `stop_mode`, `stop_request_id`, `stop_requested_at`: the local stop/abort request for the current generation.
+- `stop_ack`, `stop_ack_at`: the one-shot acknowledgement result: `stopped` for normal stop, `aborted` for abort, and `terminated` for forced termination.
+- `local_requested`, `force_result`, `force_pid`: whether `stop` wrote a local request and the forced-termination outcome.
+
+Commands carrying an old `run_id` return `session.stale` and must not operate the new session. `deactivate` and `cleanup` preserve runtime state when a wait process is still registered, returning `runner.active` or preserving with `runtime.active`.
 
 ### Use the Core Directly
 
@@ -240,15 +258,18 @@ If you do not want to use the slash command, you can run the core directly:
 python3 /path/to/taskpilot/scripts/task_runner.py status
 python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 python3 /path/to/taskpilot/scripts/task_runner.py activate
-python3 /path/to/taskpilot/scripts/task_runner.py claim
-python3 /path/to/taskpilot/scripts/task_runner.py stop
+python3 /path/to/taskpilot/scripts/task_runner.py claim --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py wait --until-task --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py stop --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py stop --force --run-id <activate.run_id>
+python3 /path/to/taskpilot/scripts/task_runner.py abort --run-id <activate.run_id>
 python3 /path/to/taskpilot/scripts/task_runner.py resume
-python3 /path/to/taskpilot/scripts/task_runner.py deactivate
+python3 /path/to/taskpilot/scripts/task_runner.py deactivate --run-id <activate.run_id>
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
 ```
 
-`stop` and `resume` publish precise control signals through empty Git commits without overwriting or cleaning the scene. An active isolated session applies the local signal in its private worktree. When configured for `worktree` but not yet activated, they publish only the remote signal and do not pull or move the user's primary branch. `in-place` retains its existing local-application behavior.
+`stop`, `abort`, and `resume` publish precise control signals through empty Git commits without overwriting or cleaning the scene. An active isolated session applies the local signal in its private worktree. When configured for `worktree` but not yet activated, they publish only the remote signal and do not pull or move the user's primary branch. `in-place` retains its existing local-application behavior. Local runtime state lives in `.git/taskpilot/` under the Git common dir: `runtime.json` stores wait-process identity and heartbeat, `runtime.lock` serializes registration and deactivation checks, and `control.json` / `control-ack.json` store stop requests and acknowledgements. These files are neither committed nor synchronized through Git.
 
 ## Two-Stage Claim Handshake
 
