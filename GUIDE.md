@@ -161,7 +161,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## 第一次使用
 
-启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、TaskPilot 托管文件没有未提交改动，且没有进行中的 merge / rebase / cherry-pick。与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。已有 `post-commit` 或 `pre-push` Hook 不会被初始化提交或 TaskPilot push 触发。隔离模式还要求主工作区 HEAD 中的托管文件与远端一致；`in-place` 模式在远端已更新且工作区有改动时会暂停拉取，避免覆盖现场。
+启动前请确认：当前分支不是 detached HEAD、已配置 Git 作者身份、TaskPilot 托管文件没有未提交改动，且没有进行中的 merge / rebase / cherry-pick。与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。未初始化项目还必须跟踪 `origin` upstream、没有尚未推送的本地提交；已初始化项目必须跟踪 `taskpilot/config.toml` 中配置的 remote。已有 `post-commit` 或 `pre-push` Hook 不会被初始化提交或 TaskPilot push 触发。隔离模式只拒绝主工作区本地独有的托管文件提交；主工作区仅落后远端或本地独有提交只修改业务文件时，仍可启动，无需先 pull 或提交。双方没有共同祖先时会拒绝激活。`in-place` 模式在远端已更新且工作区有改动时会暂停拉取，避免覆盖现场。
 
 ### 自动初始化
 
@@ -445,7 +445,7 @@ TaskPilot 不会：
 - 在登记或认领推送失败后开始实施；
 - 打印远端 URL 或把凭据写入日志。
 
-TaskPilot 托管文件有未提交改动、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝；无关工作区改动不会被当作阻断。隔离模式在主工作区 HEAD 的托管文件与远端不同、私有工作区脏或存在未同步提交时拒绝创建、停用或删除，并保留现场。`in-place` 模式若远端已更新且工作区有改动，同步会暂停，冲突现场和无关改动都会原样保留。
+TaskPilot 托管文件有未提交改动、detached HEAD、缺少 upstream 或 Git 操作未结束时，启动会被拒绝；无关工作区改动不会被当作阻断。隔离模式在主工作区存在本地独有的托管文件变更或与远端没有共同祖先时拒绝创建；仅落后远端不会阻断，也不会自动 pull 或移动主工作区。私有工作区脏或存在未同步提交时，停用和删除会拒绝并保留现场。`in-place` 模式若远端已更新且工作区有改动，同步会暂停，冲突现场和无关改动都会原样保留。
 
 ## 发布与维护打包
 

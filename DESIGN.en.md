@@ -73,7 +73,7 @@ Linked worktrees share the object database, refs, tags, and remote configuration
 1. Validate the user's current branch, upstream, author identity, and Git operation state.
 2. Require only TaskPilot-managed files in the primary worktree to be clean; unrelated business changes may remain.
 3. Fetch the configured remote without pulling or switching the user's primary branch.
-4. Verify that managed files in the primary HEAD match the remote upstream. Reject an isolated baseline if managed changes have not been pushed.
+4. Use `merge-base(HEAD, upstream)` to verify that the primary worktree has no local-only managed-file changes. Merely lagging behind the remote does not block activation, and local-only business commits are allowed. Reject unrelated histories when no merge base exists.
 5. Create a private branch `taskpilot/<16 hexadecimal characters>` and linked worktree from `origin/<user branch>`.
 6. Configure `core.hooksPath` for the private worktree and install TaskPilot's own `post-commit` hook.
 
@@ -221,7 +221,7 @@ Common protection results:
 | Result | Meaning | Action |
 | --- | --- | --- |
 | `worktree.managed_dirty` | Managed files have uncommitted changes | Review and commit managed files first |
-| `worktree.managed_diverged` | Managed files in the primary HEAD differ from the remote | Commit and push before enabling isolation |
+| `worktree.managed_diverged` | The primary worktree has local-only managed-file changes, or no common ancestor with the remote | Push local-only managed-file commits or inspect the branch history; merely lagging behind needs no action |
 | `worktree.dirty` | The private worktree still contains work | Preserve it; finish or hand off the work before deactivation |
 | `worktree.unpublished` | The private worktree has unsynchronized commits | Check and synchronize the remote; do not force deletion |
 | `hook.modified` | The private hook was modified | Inspect it manually before proceeding |

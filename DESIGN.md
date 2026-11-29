@@ -73,7 +73,7 @@ linked worktree 共享对象数据库、refs、tags 和 remote 配置，但拥�
 1. 校验用户当前分支、upstream、作者身份和 Git 操作状态。
 2. 仅要求主工作区的 TaskPilot 托管文件干净；无关业务改动可以保留。
 3. `fetch` 配置的 remote，不拉取或切换用户主分支。
-4. 确认主工作区 HEAD 中的托管文件与远端 upstream 一致。若存在未推送的托管文件变更，拒绝创建隔离基线。
+4. 以 `merge-base(HEAD, upstream)` 为基线，确认主工作区没有本地独有的托管文件变更。仅落后远端不阻断激活；本地独有的业务提交也不阻断。双方没有共同祖先时拒绝激活，避免无法确认本地队列变更。
 5. 从 `origin/<用户分支>` 创建私有分支 `taskpilot/<16 位十六进制>` 和 linked worktree。
 6. 为私有 worktree 配置 `core.hooksPath`，安装 TaskPilot 自己的 `post-commit` Hook。
 
@@ -221,7 +221,7 @@ TaskPilot 不提供加密、备份、审计、防恶意 Agent 或灾难恢复保
 | 结果 | 含义 | 处理 |
 | --- | --- | --- |
 | `worktree.managed_dirty` | 托管文件有未提交改动 | 先核对并提交托管文件 |
-| `worktree.managed_diverged` | 主工作区 HEAD 的托管文件与远端不同 | 先提交推送，再启用隔离 |
+| `worktree.managed_diverged` | 主工作区存在本地独有的托管文件变更，或与远端没有共同祖先 | 推送本地独有的托管文件提交，或人工核对分支历史；仅落后远端无需处理 |
 | `worktree.dirty` | 私有工作区仍有现场 | 保留现场，完成或手动交接后再停用 |
 | `worktree.unpublished` | 私有工作区仍有未同步提交 | 检查远端并同步，不强行删除 |
 | `hook.modified` | 私有 Hook 被修改 | 人工确认后再处理 |

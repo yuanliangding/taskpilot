@@ -1275,14 +1275,22 @@ def _create_isolated_session(
     upstream = git.require_upstream(config)
     git.run("fetch", config.remote)
     managed = _managed_paths(config, git)
+    base = git.run("merge-base", "HEAD", upstream, check=False)
+    if not base:
+        raise TaskPilotError(
+            "worktree.managed_diverged",
+            "主工作区与远端没有共同祖先；无法确认本地独有的 TaskPilot 托管文件变更",
+            3,
+        )
+    # Only local-only managed changes are unsafe; remote-only changes belong in the baseline.
     diverged = git.run(
-        "diff", "--name-only", upstream, "HEAD", "--",
+        "diff", "--name-only", base, "HEAD", "--",
         *(git.pathspec(path) for path in managed),
     )
     if diverged:
         raise TaskPilotError(
             "worktree.managed_diverged",
-            "主工作区的 TaskPilot 托管文件与远端不同；请先提交推送，再启用隔离模式",
+            "主工作区存在本地独有的 TaskPilot 托管文件变更；请先推送这些提交，再启用隔离模式",
             3,
         )
     token = uuid.uuid4().hex

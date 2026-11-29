@@ -161,7 +161,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ## First Use
 
-Before starting, make sure the current branch is not detached, Git author identity is configured, TaskPilot-managed files have no uncommitted changes, and no merge, rebase, or cherry-pick is in progress. Unrelated modified, staged, or untracked files may remain. Uninitialized projects must track an `origin` upstream and have no unpushed local commits. Initialized projects must track the remote configured in `taskpilot/config.toml`. Existing `post-commit` or `pre-push` hooks are not triggered by initialization commits or TaskPilot pushes. Isolation mode also requires managed files in the primary HEAD to match the remote. In `in-place` mode, pulling pauses when the remote has advanced while the worktree has changes, avoiding overwrites.
+Before starting, make sure the current branch is not detached, Git author identity is configured, TaskPilot-managed files have no uncommitted changes, and no merge, rebase, or cherry-pick is in progress. Unrelated modified, staged, or untracked files may remain. Uninitialized projects must track an `origin` upstream and have no unpushed local commits. Initialized projects must track the remote configured in `taskpilot/config.toml`. Existing `post-commit` or `pre-push` hooks are not triggered by initialization commits or TaskPilot pushes. Isolation mode rejects only local-only commits that change managed files. A primary branch that merely lags behind the remote, or has local-only commits touching business files only, can still start without a pull or a new commit. Activation is rejected when the branches have no common ancestor. In `in-place` mode, pulling pauses when the remote has advanced while the worktree has changes, avoiding overwrites.
 
 ### Automatic Initialization
 
@@ -445,7 +445,7 @@ TaskPilot does not:
 - begin implementation after a registration or claim push fails;
 - print remote URLs or write credentials to logs.
 
-Startup is rejected when TaskPilot-managed files have uncommitted changes, HEAD is detached, an upstream is missing, or a Git operation is unfinished; unrelated worktree changes are not blockers. Isolation mode refuses creation, deactivation, or deletion and preserves the scene when managed files in the primary HEAD differ from the remote, the private worktree is dirty, or unsynchronized commits exist. In `in-place` mode, synchronization pauses when the remote has advanced while the worktree has changes, preserving conflict artifacts and unrelated changes as-is.
+Startup is rejected when TaskPilot-managed files have uncommitted changes, HEAD is detached, an upstream is missing, or a Git operation is unfinished; unrelated worktree changes are not blockers. Isolation mode refuses creation when the primary worktree has local-only managed-file changes or no common ancestor with the remote. Merely lagging behind does not block activation and never triggers an automatic pull or a primary-worktree move. Deactivation and deletion are refused when the private worktree is dirty or has unsynchronized commits, preserving the scene. In `in-place` mode, synchronization pauses when the remote has advanced while the worktree has changes, preserving conflict artifacts and unrelated changes as-is.
 
 ## Release and Maintenance Packaging
 

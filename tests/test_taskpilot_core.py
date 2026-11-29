@@ -2417,6 +2417,102 @@ class TestWorktreeIsolation:
         assert git(workspace, "rev-parse", "HEAD") == unpublished
         assert (directory / "session.json").is_file()
 
+    def test_resume_then_activate_allows_primary_branch_that_only_lags_remote(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        writer = clone(remote, "writer", tmp_path)
+        (writer / "docs/tasks/tasks.md").write_text(
+            "# tasks\nTASK-0001 | 远端更新后的任务\nTASK-0002 | 第二个任务\n", encoding="utf-8"
+        )
+        commit(writer, "test: advance remote queue")
+        git(writer, "push")
+        core.stop_project(args(repo, "stop"))
+        core.resume_project(args(repo, "resume"))
+        before_head = git(repo, "rev-parse", "HEAD")
+        before_tasks = (repo / "docs/tasks/tasks.md").read_bytes()
+        unrelated = repo / "unrelated.txt"
+        unrelated.write_text("keep local work\n", encoding="utf-8")
+        before_status = git(repo, "status", "--porcelain")
+        assert git(repo, "rev-list", "--left-right", "--count", "HEAD...origin/main") == "0\t3"
+
+        result = core.activate(args(repo, "activate"))
+        workspace = Path(result["workspace"])
+
+        assert result["result"] == "active"
+        assert git(workspace, "rev-parse", "HEAD") == git(remote, "rev-parse", "main")
+        assert "远端更新后的任务" in (workspace / "docs/tasks/tasks.md").read_text(encoding="utf-8")
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert (repo / "docs/tasks/tasks.md").read_bytes() == before_tasks
+        assert git(repo, "status", "--porcelain") == before_status
+        assert unrelated.read_text(encoding="utf-8") == "keep local work\n"
+
+    def test_unpushed_business_commits_do_not_block_isolated_activation(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        (repo / "business.txt").write_text("local business work\n", encoding="utf-8")
+        commit(repo, "feat: unpushed business work")
+        before_head = git(repo, "rev-parse", "HEAD")
+
+        result = core.activate(args(repo, "activate"))
+
+        assert result["result"] == "active"
+        assert not (Path(result["workspace"]) / "business.txt").exists()
+        assert (repo / "business.txt").read_text(encoding="utf-8") == "local business work\n"
+        assert git(repo, "rev-parse", "HEAD") == before_head
+
+    def test_diverged_branch_with_unpushed_managed_changes_is_rejected(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        writer = clone(remote, "writer", tmp_path)
+        (writer / "docs/tasks/tasks.md").write_text(
+            "# tasks\nTASK-0001 | 远端任务\nTASK-0002 | 第二个任务\n", encoding="utf-8"
+        )
+        commit(writer, "test: advance remote queue")
+        git(writer, "push")
+        tasks = repo / "docs/tasks/tasks.md"
+        tasks.write_text("# tasks\nTASK-0001 | local only\nTASK-0002 | 第二个任务\n", encoding="utf-8")
+        commit(repo, "test: unpushed managed change")
+        before_head = git(repo, "rev-parse", "HEAD")
+
+        with pytest.raises(core.TaskPilotError, match="本地独有.*托管文件变更"):
+            core.activate(args(repo, "activate"))
+
+        assert not list((repo / ".git/taskpilot/worktrees").glob("*"))
+        assert not (repo / ".git/taskpilot/runner.lock").exists()
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert "local only" in tasks.read_text(encoding="utf-8")
+
+    def test_unrelated_history_is_rejected_without_isolated_baseline(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        git(repo, "checkout", "--orphan", "unrelated-history")
+        commit(repo, "test: create unrelated history")
+        git(repo, "branch", "--set-upstream-to", "origin/main")
+        before_head = git(repo, "rev-parse", "HEAD")
+
+        with pytest.raises(core.TaskPilotError, match="没有共同祖先"):
+            core.activate(args(repo, "activate"))
+
+        assert not list((repo / ".git/taskpilot/worktrees").glob("*"))
+        assert not (repo / ".git/taskpilot/runner.lock").exists()
+        assert git(repo, "rev-parse", "HEAD") == before_head
+
     def test_unpushed_managed_changes_are_not_used_as_isolated_baseline(
         self, remote: Path, tmp_path: Path
     ) -> None:
@@ -2428,7 +2524,7 @@ class TestWorktreeIsolation:
         tasks.write_text("# tasks\nTASK-0001 | local only\nTASK-0002 | 第二个任务\n", encoding="utf-8")
         commit(repo, "test: unpushed managed change")
 
-        with pytest.raises(core.TaskPilotError, match="托管文件与远端不同"):
+        with pytest.raises(core.TaskPilotError, match="本地独有.*托管文件变更"):
             core.activate(args(repo, "activate"))
 
         assert not list((repo / ".git/taskpilot/worktrees").glob("*"))

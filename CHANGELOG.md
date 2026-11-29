@@ -30,6 +30,10 @@
 - 强制停止拒绝当前/父进程、危险 PID、身份变化和非 TaskPilot runtime；远程 abort 不直接终止进程，Agent 模型循环仍需宿主 Stop 取消。
 - 工作区隔离保障不扩展到加密、备份、防恶意篡改或灾难恢复，文档明确远端与本地数据的权限边界。
 
+### Fixed
+
+- 修复停止后恢复并启动时，主工作区仅落后远端仍被 `worktree.managed_diverged` 拒绝的问题；隔离激活现在只拒绝本地独有的托管文件变更，不自动 pull 或移动主工作区。
+
 ### Changed
 
 - 发布与打包整合为单一的 `scripts/release.py`，新增 `--build-only` 供维护和 CI 在不递增版本的情况下构建发布包。
