@@ -9,9 +9,9 @@
 | 本次版本 | v0.5.0 |
 | 测试日期 | 2026-11-29 |
 | 发布包 | `taskpilot-qoder-0.5.0.zip` |
-| 发布包大小 | 2,645,315 bytes（约 2.52 MiB） |
-| SHA-256 | `7467a39fdb87f68a11fb3fcfb1f0ab6d6e17c6bc2b9cc04afb93853e19d321f4` |
-| 源码提交 | `a6cf647` |
+| 发布包大小 | 2,646,300 bytes（约 2.52 MiB） |
+| SHA-256 | `6aa4fb758ba23eaa7088e764ce15d58485253f30cb69c5b515e8ad3511e5f809` |
+| 源码提交 | `e476cc5` |
 | 外部服务 | 不包含 MCP 服务，不需要账号、API Key 或 OAuth 授权 |
 
 ## 2. 测试环境
@@ -37,6 +37,7 @@
 | 4 | 核心队列、路由、安装与 worktree 安全回归 | 通过 |
 | 5 | 静态检查与插件校验 | 通过 |
 | 6 | 边界与异常场景 | 通过 |
+| 7 | 单次启动后的持续轮询与停止信号 | 通过 |
 
 ## 4. 测试用例
 
@@ -58,12 +59,12 @@ ZIP 顶层直接包含 `.qoder-plugin/plugin.json`；版本为 0.5.0；小于 20
 
 **实际结果**
 
-构建命令退出码为 0。归档共 40 个文件，大小为 2,645,315 bytes。顶层 manifest 存在，插件名为 `taskpilot`，版本为 `0.5.0`。`scripts/release.py` 与 `tests/` 均未进入发布包。不安全路径检查结果为空列表，SHA-256 与校验文件完全一致。
+构建命令退出码为 0。归档共 40 个文件，大小为 2,646,300 bytes。顶层 manifest 存在，插件名为 `taskpilot`，版本为 `0.5.0`。`scripts/release.py` 与 `tests/` 均未进入发布包。不安全路径检查结果为空列表，SHA-256 与校验文件完全一致。
 
 **测试日志**
 
 ```text
-size_bytes=2645315
+size_bytes=2646300
 entries=40
 name=taskpilot
 version=0.5.0
@@ -71,7 +72,7 @@ root_manifest=True
 release_script_excluded=True
 tests_excluded=True
 unsafe_paths=[]
-SHA-256=7467a39fdb87f68a11fb3fcfb1f0ab6d6e17c6bc2b9cc04afb93853e19d321f4
+SHA-256=6aa4fb758ba23eaa7088e764ce15d58485253f30cb69c5b515e8ad3511e5f809
 ```
 
 **截图证据**
@@ -169,12 +170,15 @@ error.code=config.missing message=缺少配置：taskpilot/config.toml
 
 **实际结果**
 
-完整测试结果为 `239 passed, 7 skipped`，退出码为 0。7 个跳过项均为 Windows 未启用符号链接创建权限的测试。脏 worktree 停用/清理测试通过，保留 `partial.txt` 和会话。未推送隔离提交测试通过，返回 `worktree.unpublished` 并保留工作区与提交。
+完整测试按测试类分组执行，合计 `242 passed, 7 skipped`，退出码均为 0。7 个跳过项均为 Windows 未启用符号链接创建权限的测试。脏 worktree 停用/清理测试通过，保留 `partial.txt` 和会话。未推送隔离提交测试通过，返回 `worktree.unpublished` 并保留工作区与提交。
 
 **测试日志**
 
 ```text
-239 passed, 7 skipped in 2712.20s (0:45:12)
+TestLifecycle: 75 passed in 1453.83s (0:24:13)
+TestFormats/TestCleanup/TestWorktreeIsolation: 45 passed, 5 skipped in 315.80s (0:05:15)
+Routing/Installer/Package/Release/Plugin: 122 passed, 2 skipped in 769.37s (0:12:49)
+Total: 242 passed, 7 skipped
 2 passed in 87.28s
 reason = worktree.dirty / worktree.unpublished
 ```
@@ -245,17 +249,49 @@ dirty_worktree = preserved
 unpublished_commit = preserved
 ```
 
+### 4.7 单次启动后的持续轮询与停止信号
+
+**测试目标**
+
+验证 `/taskpilot start` 或 `resume` 只需执行一次，空闲时持续轮询远端；出现可执行任务时返回 `ready`，收到远端停止信号时返回 `stopped`，且不会误用有界等待参数。
+
+**操作步骤**
+
+1. 执行 `python -m pytest -q tests/test_taskpilot_core.py -k wait`。
+2. 核对 `wait --until-task` 的就绪返回、远端停止检测和 `--minutes` 互斥校验。
+3. 核对 Skill 与命令文档均要求空闲时持续执行 `wait --until-task`，不得在空闲时结束本轮。
+
+**预期结果**
+
+持续等待用例全部通过；`ready` 仅在有可执行任务时返回，`stopped` 在收到停止信号时返回；`--until-task` 与 `--minutes` 同时使用时明确报错。
+
+**实际结果**
+
+专项测试结果为 `7 passed, 118 deselected`，退出码为 0。新增的 3 个持续轮询用例均通过；原有 4 个等待用例保持通过。Skill 与命令文档已同步为单次启动后持续轮询。
+
+**测试日志**
+
+```text
+7 passed, 118 deselected in 81.21s (0:01:21)
+ready_when_task_available = passed
+remote_stop_detected = passed
+until_task_with_minutes = rejected
+skill_uses_until_task = verified
+command_uses_until_task = verified
+```
+
 ## 5. 已知限制
 
 - 本插件不包含扩展 UI 或 MCP 服务，因此不涉及 UI 入口、OAuth、API Key 或服务连通性测试。
 - Qoder CLI 的本地安装参数接受目录而不是本地 ZIP 文件；本次测试先校验 ZIP 结构，再解压到隔离目录进行 CLI 安装。Qoder Desktop 图形界面的 ZIP 拖拽导入未纳入自动化证据。
 - Windows 当前账户未启用创建符号链接所需的权限，相关 7 个测试按条件跳过；其余测试全部通过。
 - `init --commit` 和任务推送需要目标 Git 仓库配置有效的 `origin`；未初始化项目单独执行 `status` 时只返回缺少配置，不自动修改项目。
+- 持续轮询依赖当前 Qoder 会话和 TaskPilot 进程保持运行。锁屏不会中断；注销、睡眠、休眠、关机或退出 Qoder 会停止循环。当前版本不提供脱离 IDE 会话的后台守护进程。
 - 所有测试均在临时仓库或临时 HOME 中完成，报告与证据不包含真实用户路径、账号、密码、Token 或客户数据。
 
 ## 6. 自测结论
 
-本次 v0.5.0 发布包通过结构校验、Qoder 插件校验、隔离安装/卸载、Skill 触发、未初始化只读行为、完整回归测试、静态检查和异常安全测试。未发现阻断上架的问题。
+本次 v0.5.0 发布包通过结构校验、Qoder 插件校验、隔离安装/卸载、Skill 触发、未初始化只读行为、完整回归测试、静态检查、异常安全测试和单次启动后的持续轮询测试。未发现阻断上架的问题。
 
 ## 附录 A：测试日志索引
 
@@ -267,3 +303,4 @@ unpublished_commit = preserved
 | `logs/04-static-checks.txt` | Ruff、Pyright 和 Qoder 插件校验输出 |
 | `logs/05-skill-status.txt` | Skill 未初始化状态输出 |
 | `logs/06-worktree-safety.txt` | worktree 安全保护测试结果 |
+| `logs/07-continuous-polling.txt` | 持续轮询、停止信号与参数互斥测试结果 |

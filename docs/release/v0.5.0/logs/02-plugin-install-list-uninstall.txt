@@ -1,8 +1,12 @@
 Plugin "taskpilot" is valid and ready to install.
+install exit=0
 {"ok":true,"pluginId":"taskpilot@local","version":"0.5.0"}
+list exit=0
 resources.skills[0].name = taskpilot
 resources.commands[0].name = taskpilot:taskpilot
 scope = local
 enabled = true
+uninstall exit=0
 {"ok":true,"pluginId":"taskpilot@local","fullyRemoved":true,"reverseDependents":[]}
-最终 plugins list --json：[]
+final plugins list --json exit=0
+[]

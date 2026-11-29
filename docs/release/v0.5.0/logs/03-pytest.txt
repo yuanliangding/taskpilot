@@ -1,1 +1,14 @@
-239 passed, 7 skipped in 2712.20s (0:45:12)
+Full regression split by test class on Windows.
+Environment note: Anaconda Python directory was prepended to PATH for Git Bash installer tests.
+
+TestLifecycle:
+75 passed in 1453.83s (0:24:13)
+
+TestFormats/TestCleanup/TestWorktreeIsolation:
+45 passed, 5 skipped in 315.80s (0:05:15)
+
+Routing/Installer/Package/Release/Plugin:
+122 passed, 2 skipped in 769.37s (0:12:49)
+
+Total:
+242 passed, 7 skipped

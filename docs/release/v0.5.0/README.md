@@ -4,7 +4,7 @@
 - 版本：v0.5.0
 - 自测报告：[self-test-report.md](self-test-report.md)
 - 发布包：`dist/taskpilot-qoder-0.5.0.zip`
-- SHA-256：`7467a39fdb87f68a11fb3fcfb1f0ab6d6e17c6bc2b9cc04afb93853e19d321f4`
+- SHA-256：`6aa4fb758ba23eaa7088e764ce15d58485253f30cb69c5b515e8ad3511e5f809`
 
 ## 结构
 
