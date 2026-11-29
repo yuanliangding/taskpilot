@@ -1002,9 +1002,32 @@ def remove_hook(root: Path, git: Git, directory: Path) -> None:
 
 
 def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
-    """Remove only inactive, TaskPilot-managed Git runtime files."""
+    """Remove inactive runtime files, or explicitly recover a proven orphaned session."""
     root = repository(Path(args.repo).resolve() if args.repo else None)
     git = Git(root)
+    common_dir = git.common_dir()
+    directory = state_dir(root, git)
+    if _path_crosses_symlink(directory, common_dir):
+        return {"result": "preserved", "reason": "runtime.symlink"}
+    if (directory / "runtime.lock").is_symlink():
+        return {"result": "preserved", "reason": "runtime.symlink"}
+    if not getattr(args, "recover_stale", False):
+        return _cleanup_project(args, root, git)
+    with runtime_guard(directory) as acquired:
+        if not acquired:
+            return {"result": "preserved", "reason": "runtime.active"}
+        result = _cleanup_project(args, root, git, recover_stale=True)
+    if result["result"] in ("cleaned", "not-found"):
+        (directory / "runtime.lock").unlink(missing_ok=True)
+        _remove_empty_state_dir(directory)
+    if result["result"] == "cleaned":
+        result["recovered"] = "true"
+    return result
+
+
+def _cleanup_project(
+    args: argparse.Namespace, root: Path, git: Git, *, recover_stale: bool = False
+) -> dict[str, Any]:
     common_dir = git.common_dir()
     directory = state_dir(root, git)
     lock = directory / "runner.lock"
@@ -1015,6 +1038,9 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
             "control.json", "control-ack.json",
         )
     ]
+    if recover_stale:
+        # Windows cannot unlink the byte-range lock while this process still holds it.
+        managed.remove(directory / "runtime.lock")
     temporary = sorted(directory.glob("state-index-*")) if directory.is_dir() else []
     if _path_crosses_symlink(directory, common_dir) or any(
         path.is_symlink() for path in [*managed, *temporary]
@@ -1030,7 +1056,24 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
         if selected_run_id is not None and session.get("run_id") != selected_run_id:
             raise TaskPilotError("session.stale", "TaskPilot 会话已更新，旧命令不得继续操作", 4)
         if session["active"]:
-            return {"result": "preserved", "reason": "session.active"}
+            if not recover_stale or session.get("isolation") != "worktree":
+                return {"result": "preserved", "reason": "session.active"}
+            primary_config = root / DEFAULT_CONFIG
+            if primary_config.exists() or primary_config.is_symlink():
+                return {"result": "preserved", "reason": "session.active"}
+            if session.get("claims") != {}:
+                return {"result": "preserved", "reason": "session.claimed"}
+            try:
+                repository_root, _, stale_git = _session_workspace(directory, session)
+            except TaskPilotError:
+                return {"result": "preserved", "reason": "session.unknown"}
+            private_config = stale_git.root / DEFAULT_CONFIG
+            if (
+                repository_root.resolve() != root.resolve()
+                or private_config.exists()
+                or private_config.is_symlink()
+            ):
+                return {"result": "preserved", "reason": "session.active"}
     runtime_run_id = session.get("run_id") if session is not None else None
     if runtime_status(directory, runtime_run_id)["state"] not in ("unregistered", "stopped"):
         return {"result": "preserved", "reason": "runtime.active"}
@@ -1058,7 +1101,7 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
         return {"result": "preserved", "reason": "runtime.symlink"}
     if hook.exists() and not managed_hook_matches(hook, directory):
         return {"result": "preserved", "reason": "hook.modified"}
-    if args.dry_run:
+    if getattr(args, "dry_run", False):
         return {"result": "dry-run"}
     removed = False
     if hook.exists():
@@ -2060,6 +2103,10 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--run-id", help="限定只能操作指定 TaskPilot 运行会话")
         if name == "cleanup":
             command.add_argument("--dry-run", action="store_true")
+            command.add_argument(
+                "--recover-stale", action="store_true",
+                help="配置已删除且旧会话无任务、无现场时，清理失效的活动会话",
+            )
         if name == "stop":
             command.add_argument("--force", action="store_true", help="强制终止已注册的 TaskPilot wait 进程")
         if name == "init":

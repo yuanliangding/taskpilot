@@ -145,7 +145,10 @@ You can also preview or clean project runtime state without uninstalling the plu
 ```bash
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --recover-stale --dry-run
 ```
+
+Normal `cleanup` preserves active sessions. Only `/taskpilot start`, when run from the primary worktree without `taskpilot/config.toml`, uses `cleanup --recover-stale`. Recovery also requires an old `worktree` session with no claims, a clean private worktree fully synchronized with upstream, no active waiting process, an unmodified hook, no symbolic links, and configuration absent from both worktrees. Only then are the orphaned session and private branch removed before reinitialization. A `preserved` result stops startup and retains all state; never delete `.git/taskpilot/` directly.
 
 ### Manual Installation / Uninstallation from Source
 
@@ -165,7 +168,7 @@ Before starting, make sure the current branch is not detached, Git author identi
 
 ### Automatic Initialization
 
-Run `/taskpilot start` in a Qoder or Cursor conversation. If the project is not initialized, Agent Task Spirit runs `init --commit`: it creates the configuration, task, status, and routing files plus the greeting demo, commits only these initial files, pushes them to `origin`, and then continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed, stashed, or cleaned automatically.
+Run `/taskpilot start` in a Qoder or Cursor conversation. If the project is not initialized, Agent Task Spirit first checks for an orphaned isolated session. When configuration is missing, it continues only if `cleanup --recover-stale` returns `cleaned` or `not-found`. It then runs `init --commit`: it creates the configuration, task, status, and routing files plus the greeting demo, commits only these initial files, pushes them to `origin`, and continues startup. Unrelated modified, staged, or untracked files are preserved and are never committed, stashed, or cleaned automatically. If the old session still has claims, a dirty worktree, unsynchronized commits, an active waiting process, or other task state, startup stops with the `preserved` reason and retains the old state.
 
 If the initialization commit succeeds but the push fails, the local commit is preserved. Retry the `git push` command shown in the error message, then run `/taskpilot start` again.
 
@@ -213,7 +216,7 @@ The description file can be a complete Markdown document with background, goals,
 
 | Conversation command | Purpose |
 | --- | --- |
-| `/taskpilot start` | Start or resume the queue; initializes by committing and pushing only initial files, then resumes first if stopped and keeps polling the remote |
+| `/taskpilot start` | Start or resume the queue; safely remove a proven orphaned session when configuration is missing, then create, commit, and push only initial files, resume first if stopped, and keep polling |
 | `/taskpilot status` | Read-only view of the branch, working tree, runtime identity, stop signal, and task counts |
 | `/taskpilot stop` | Publish a prompt local stop request and Git stop signal; deactivate after the wait process exits |
 | `/taskpilot stop --force` | Forcibly terminate a verified TaskPilot `wait` process tree |
@@ -267,7 +270,10 @@ python3 /path/to/taskpilot/scripts/task_runner.py resume
 python3 /path/to/taskpilot/scripts/task_runner.py deactivate --run-id <activate.run_id>
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --recover-stale --dry-run
 ```
+
+`cleanup --recover-stale` is a startup-recovery mode; normal `cleanup` never deletes active sessions. Recovery handles only old isolated sessions whose configuration the user removed and which have no task state. It cannot bypass `worktree.dirty`, `worktree.unpublished`, `session.claimed`, `runtime.active`, `hook.modified`, or symbolic-link protections.
 
 `stop`, `abort`, and `resume` publish precise control signals through empty Git commits without overwriting or cleaning the scene. An active isolated session applies the local signal in its private worktree. When configured for `worktree` but not yet activated, they publish only the remote signal and do not pull or move the user's primary branch. `in-place` retains its existing local-application behavior. Local runtime state lives in `.git/taskpilot/` under the Git common dir: `runtime.json` stores wait-process identity and heartbeat, `runtime.lock` serializes registration and deactivation checks, and `control.json` / `control-ack.json` store stop requests and acknowledgements. These files are neither committed nor synchronized through Git.
 

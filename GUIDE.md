@@ -145,7 +145,10 @@ curl -fsSL https://gitee.com/yuanliangding/taskpilot/raw/main/install.sh | bash 
 ```bash
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --recover-stale --dry-run
 ```
+
+普通 `cleanup` 保留活动会话。只有在主工作区执行 `/taskpilot start` 且 `taskpilot/config.toml` 已缺失时，工作流才会使用 `cleanup --recover-stale` 恢复清理；它也会检查旧 `worktree` 会话没有认领、私有工作区干净且与 upstream 完全同步、没有活动等待进程、Hook 未修改且路径不含符号链接，并要求主工作区与私有工作区都已删除配置。满足全部条件才删除失效会话和私有分支，然后自动重新初始化；返回 `preserved` 时保留现场并停止，不直接删除 `.git/taskpilot/`。
 
 ### 从源码手动安装 / 卸载
 
@@ -165,7 +168,7 @@ python3 /path/to/taskpilot/scripts/uninstall.py --host cursor --scope local --re
 
 ### 自动初始化
 
-在 Qoder 或 Cursor 对话中执行 `/taskpilot start`。如果项目尚未初始化，任务精灵会自动执行 `init --commit`：创建配置、任务、状态、路由文件和问候 Demo，仅提交这些初始文件并推送到 `origin`，然后继续启动。无关的已修改、已暂存或未跟踪文件会原样保留，不会被代提交、stash 或清理。
+在 Qoder 或 Cursor 对话中执行 `/taskpilot start`。如果项目尚未初始化，任务精灵会先检查是否有失效的旧隔离会话；配置缺失时仅在 `cleanup --recover-stale` 返回 `cleaned` 或 `not-found` 后继续。随后自动执行 `init --commit`：创建配置、任务、状态、路由文件和问候 Demo，仅提交这些初始文件并推送到 `origin`，然后继续启动。无关的已修改、已暂存或未跟踪文件会原样保留，不会被代提交、stash 或清理。旧会话仍有认领、脏工作区、未同步提交、活动等待进程或其他任务现场时，报告 `preserved` 原因并停止，不覆盖或删除旧现场。
 
 若初始化提交成功但推送失败，本地提交会保留；按错误提示中的 `git push` 命令重试后，再执行 `/taskpilot start`。
 
@@ -213,7 +216,7 @@ python3 /path/to/taskpilot/scripts/task_runner.py init --commit
 
 | 对话命令 | 作用 |
 | --- | --- |
-| `/taskpilot start` | 启动或继续队列；未初始化时自动创建并仅提交推送初始文件，停止状态下会先恢复；之后持续轮询远端 |
+| `/taskpilot start` | 启动或继续队列；配置缺失且旧会话确认失效时先安全清理，再创建并仅提交推送初始文件，停止状态下会先恢复；之后持续轮询远端 |
 | `/taskpilot status` | 只读查看分支、工作区、运行身份、停止信号和任务计数 |
 | `/taskpilot stop` | 发布本地快速停止请求和 Git 停止信号；等待进程退出后停用会话 |
 | `/taskpilot stop --force` | 强制终止已验证的 TaskPilot `wait` 进程树 |
@@ -267,7 +270,10 @@ python3 /path/to/taskpilot/scripts/task_runner.py resume
 python3 /path/to/taskpilot/scripts/task_runner.py deactivate --run-id <activate.run_id>
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup --dry-run
 python3 /path/to/taskpilot/scripts/task_runner.py cleanup
+python3 /path/to/taskpilot/scripts/task_runner.py cleanup --recover-stale --dry-run
 ```
+
+`cleanup --recover-stale` 是启动恢复专用模式；普通 `cleanup` 不会删除活动会话。恢复模式只处理用户已删除配置且没有任何任务现场的旧隔离会话，不能用于绕过 `worktree.dirty`、`worktree.unpublished`、`session.claimed`、`runtime.active`、`hook.modified` 或符号链接保护。
 
 `stop` / `abort` / `resume` 通过 Git 空提交发布精确控制信号，不覆盖或清理现场。隔离会话已激活时在私有 worktree 应用本地信号；配置为 `worktree` 但尚未激活时只发布远端信号，不 pull 或移动用户主分支。`in-place` 保持原有本地应用行为。本地运行态位于 Git common dir 的 `.git/taskpilot/`：`runtime.json` 保存等待进程身份与心跳，`runtime.lock` 串行化注册和停用检查，`control.json` 与 `control-ack.json` 保存停止请求和确认；这些文件不提交、不通过 Git 同步。
 

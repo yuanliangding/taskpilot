@@ -141,6 +141,10 @@ An isolated worktree is removed only when all of these conditions hold:
 
 For a dirty worktree or unsynchronized commits, `deactivate` reports an error and preserves the session; `cleanup` returns `preserved` with a reason. When cleanup is invoked from inside the isolated worktree, TaskPilot first switches to the user's primary worktree to avoid directory-in-use deletion failures.
 
+Normal `cleanup` always preserves active sessions. After a user removes and commits `taskpilot/config.toml` in the primary worktree, the old session may still be active, causing `status` to read the old queue while `activate` reports `config.missing`. For this case, `start` uses `cleanup --recover-stale`: under `runtime_guard`, the core removes the orphaned session and private branch only if it is a `worktree` session, configuration is absent from both worktrees, no claims remain, the private worktree is clean and fully synchronized with upstream, no waiting process is active, the hook is unmodified, and paths contain no symbolic links. It returns `cleaned` with `recovered=true`; only then does `/taskpilot start` run `init --commit`.
+
+Recovery is not forced deletion. A `preserved` result stops startup and retains all state; never delete `.git/taskpilot/` directly. Recovery is also rejected when configuration still exists, the session uses `in-place`, claims remain, or any other task state is present.
+
 ## 5. Impact on the User's Working Directory
 
 ### After Activation in `worktree` Mode
@@ -229,6 +233,7 @@ Common protection results:
 | `runner.active` | A waiting process remains, or another process is updating runtime state | Stop normally first; use `stop --force` when necessary |
 | `runner.force_failed` | Force stop was rejected by a safety rule or termination failed | Inspect the reason in the error message and verify manually before proceeding |
 | `runtime.active` | `cleanup` found runtime state that must be preserved | Stop and confirm waiting-process exit before cleanup |
+| `session.claimed` | The orphaned session still contains claims | Preserve the state; complete or release the original task first |
 | `git.timeout` | A Git subprocess reached its configured limit | Inspect network and credentials; local stop cannot interrupt the active call |
 
 ## 8. Compatibility Conclusion

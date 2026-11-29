@@ -15,14 +15,14 @@ argument-hint: "[status|start|stop|stop --force|abort|resume|retry TASK-0001]"
 ## 启动前
 
 1. 读取目标项目自己的 `AGENTS.md`、`README.md` 和适用规则；读取 `taskpilot/config.toml`，并读取其中配置的任务目录说明文件及 `tasks.md`、`status.md`（若存在）。
-2. 执行 `status`。缺少 `taskpilot/config.toml` 时先不修改项目；`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化。
+2. 先检查用户主工作区是否存在 `taskpilot/config.toml`。存在时执行 `status`。缺失时，无参数或 `start` 请求先执行 `cleanup --recover-stale`：返回 `cleaned` 或 `not-found` 才继续自动初始化；返回 `preserved` 时报告原因并停止，不绕过精灵核心删除状态。`status`、`stop`、`resume` 或 `retry` 请求只报告尚未初始化，不修改项目，也不把残留会话的旧队列当作当前状态。
 3. 自动初始化前确认：当前分支不是 detached HEAD、已跟踪 `origin` upstream、没有尚未推送的本地提交、已配置 Git 作者身份、没有进行中的 Git 操作。已初始化项目启动前确认分支与 Git 状态正常，并跟踪配置的 remote。TaskPilot 托管文件必须没有未提交改动；与 TaskPilot 无关的已修改、已暂存或未跟踪文件可以保留。已有用户 Hook 不会被覆盖或触发。不代用户 stash、提交或清理这些阻断。
-4. 配置缺失且用户请求无参数或 `start` 时，执行 `init --commit`，自动创建、提交并推送初始文件；只提交初始文件，不代提交无关改动。成功后重新执行 `status`。若远端已更新且工作区仍有改动，同步会暂停以避免覆盖现场。
+4. 配置缺失且用户请求无参数或 `start` 时，确认旧会话已安全清理或不存在后，执行 `init --commit`，自动创建、提交并推送初始文件；只提交初始文件，不代提交无关改动。成功后重新执行 `status`。若远端已更新且工作区仍有改动，同步会暂停以避免覆盖现场。
 5. 保留调用方环境中的 `TASKPILOT_PROFILE`；宿主命令包装会设置 `TASKPILOT_HOST`。无参数或 `start` 请求且 `status` 显示 `stopped=true` 时，先执行 `resume`。执行 `activate`，保存返回的 `run_id`，然后进入循环；本轮所有会话命令都追加 `--run-id <run_id>`。
 
 ## 启动、停止与恢复
 
-- `start` 或无参数：未初始化时先执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入持续循环。保存 `activate` 的 `run_id`；空闲时执行带该 `--run-id` 的 `wait --until-task`，不因暂无任务结束本轮。
+- `start` 或无参数：主工作区配置缺失时，先执行 `cleanup --recover-stale`；只有旧会话无认领记录、私有工作区干净且与 upstream 同步、没有活动等待进程、Hook 未修改且主工作区与私有工作区都已删除配置时，精灵核心才会清理它。清理成功或不存在旧会话后执行 `init --commit`，需要时再 `resume`，然后 `activate` 并进入持续循环。保存 `activate` 的 `run_id`；空闲时执行带该 `--run-id` 的 `wait --until-task`，不因暂无任务结束本轮。
 - `resume`：仅用于已初始化项目；需要时先 `resume`，再 `activate` 并进入持续循环，同样保存并使用本轮 `run_id`。
 - `status`：只执行 `status`，不激活、不领取。关注 `control_signal`、`run_id`、`runner_state`、`stop_mode` 和 `stop_ack`。
 - `stop`：执行 `stop --run-id <run_id>`，再执行 `status`。本地等待进程通常在 0.25 秒检查切片内收到请求并返回 `stopped`，随后由循环停用。若 `current=-` 且 `runner_state` 为 `unregistered` 或 `stopped`，可执行 `deactivate --run-id <run_id>`；若仍在运行则报告已请求停止，不强行停用。当前任务不中断，待其完成或失败后退出。
@@ -51,7 +51,7 @@ argument-hint: "[status|start|stop|stop --force|abort|resume|retry TASK-0001]"
 - 不使用 `git add -A`，不 stash、restore、clean、强推或自动解决冲突。
 - `worktree` 隔离模式下只操作 `claim` 返回的 `workspace`；不修改用户主工作区文件、index 或 HEAD。首次 `init --commit` 会在主工作区创建 TaskPilot 初始提交，但不提交无关改动。
 - 不把任务结果自动合并回用户主工作区；主目录状态可能暂时陈旧，由用户稍后自行 pull/rebase 并处理冲突。
-- 停用或清理遇到 `runner.active`、`worktree.dirty`、`worktree.unpublished`、`hook.modified` 或符号链接时保留现场，不强制删除。
+- 停用或清理遇到 `runner.active`、`worktree.dirty`、`worktree.unpublished`、`hook.modified` 或符号链接时保留现场，不强制删除。`cleanup --recover-stale` 只用于 `start` 恢复用户已删除配置后的失效会话；普通 `cleanup` 仍保留所有活动会话。
 - 远程 `abort` 只是跨机器控制信号，不能直接终止另一台机器上的进程；Agent 模型循环仍需宿主 Stop 按钮取消。
 - 不伪造门禁结果；验证以目标项目规则和真实命令输出为准。
 - IDE 会话关闭时循环停止，下次调用从持久化状态继续。

@@ -141,6 +141,10 @@ TaskPilot 同时使用本地文件和 Git 精确提交信号，二者分工不�
 
 出现脏工作区或未同步提交时，`deactivate` 报错并保留会话；`cleanup` 返回 `preserved` 及原因。从隔离 worktree 内部执行清理时，TaskPilot 会先切换到用户主工作区，避免目录占用导致删除失败。
 
+普通 `cleanup` 始终保留活动会话。用户在主工作区删除并提交 `taskpilot/config.toml` 后，旧会话可能仍标记为活动，导致 `status` 读到旧队列而 `activate` 报 `config.missing`。为此，`start` 在这种配置缺失场景下使用 `cleanup --recover-stale`：核心在 `runtime_guard` 内确认这是 `worktree` 隔离会话，主工作区与私有工作区都已删除配置、没有认领记录、私有工作区干净且与 upstream 完全同步、没有活动等待进程、Hook 未修改且路径不含符号链接后，才删除失效会话和私有分支，返回 `cleaned` 与 `recovered=true`。随后 `/taskpilot start` 才执行 `init --commit` 重新初始化。
+
+恢复清理不是强制删除：`preserved` 时保留全部现场并停止启动，不得直接删除 `.git/taskpilot/`。配置仍存在、使用 `in-place`、残留认领或有其他任务现场时，也不会恢复清理。
+
 ## 5. 对用户工作目录的影响
 
 ### `worktree` 模式激活后
@@ -229,6 +233,7 @@ TaskPilot 不提供加密、备份、审计、防恶意 Agent 或灾难恢复保
 | `runner.active` | 等待进程仍在运行，或运行态正被其他进程更新 | 先正常停止；必要时使用 `stop --force` |
 | `runner.force_failed` | 强停被安全规则拒绝或终止失败 | 查看错误消息中的原因，人工核对后再处理 |
 | `runtime.active` | `cleanup` 发现仍需保留的运行态 | 停止并确认等待进程退出后再清理 |
+| `session.claimed` | 失效会话仍残留认领记录 | 保留现场，先完成或释放原任务，不自动清理 |
 | `git.timeout` | Git 子进程达到配置时限 | 检查网络和凭据；本地停止在此期间不能中断该调用 |
 
 ## 8. 兼容性结论

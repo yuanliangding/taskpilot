@@ -109,6 +109,13 @@ def set_isolation(repo: Path, mode: str) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def delete_taskpilot_and_sync(repo: Path, workspace: Path) -> None:
+    git(repo, "rm", "-r", "--", "taskpilot", "docs/tasks")
+    commit(repo, "test: user removes taskpilot workspace")
+    git(repo, "push")
+    git(workspace, "pull", "--ff-only")
+
+
 def status_rows(repo: Path) -> list[Any]:
     return core.parse_status(repo / "docs/tasks/status.md")
 
@@ -384,6 +391,9 @@ class TestFormats:
 
     def test_cleanup_dry_run_flag_is_parsed(self) -> None:
         assert core.parser().parse_args(["cleanup", "--dry-run"]).dry_run is True
+
+    def test_cleanup_recover_stale_flag_is_parsed(self) -> None:
+        assert core.parser().parse_args(["cleanup", "--recover-stale"]).recover_stale is True
 
     def test_run_id_flag_is_parsed(self) -> None:
         parsed = core.parser().parse_args(["wait", "--run-id", "run-1", "--until-task"])
@@ -2201,6 +2211,127 @@ class TestWorktreeIsolation:
         status = core.status_project(args(repo, "status"))
         assert status["isolation"] == "worktree"
         assert status["user_worktree_clean"] == "false"
+
+    def test_recover_stale_preserves_symlinked_runtime_lock(self, tmp_path: Path) -> None:
+        git(tmp_path, "init")
+        outside = tmp_path / "outside-lock"
+        outside.write_text("keep", encoding="utf-8")
+        directory = tmp_path / ".git/taskpilot"
+        directory.mkdir()
+        create_symlink(directory / "runtime.lock", outside)
+
+        result = core.cleanup_project(args(tmp_path, "cleanup", recover_stale=True))
+
+        assert result == {"result": "preserved", "reason": "runtime.symlink"}
+        assert (directory / "runtime.lock").is_symlink()
+        assert outside.read_text(encoding="utf-8") == "keep"
+
+    def test_start_recovers_deleted_configuration_and_reinitializes(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        workspace = Path(core.activate(args(repo, "activate"))["workspace"])
+        delete_taskpilot_and_sync(repo, workspace)
+        directory = core.state_dir(repo, core.Git(repo))
+        unrelated = repo / "unrelated.txt"
+        unrelated.write_text("keep local work\n", encoding="utf-8")
+        before_head = git(repo, "rev-parse", "HEAD")
+        before_status = git(repo, "status", "--porcelain")
+
+        preview = core.cleanup_project(args(repo, "cleanup", dry_run=True, recover_stale=True))
+
+        assert preview == {"result": "dry-run"}
+        assert (directory / "session.json").is_file() and workspace.is_dir()
+        assert core.cleanup_project(args(repo, "cleanup")) == {
+            "result": "preserved", "reason": "session.active"
+        }
+        recovered = core.cleanup_project(args(repo, "cleanup", recover_stale=True))
+        assert recovered == {"result": "cleaned", "recovered": "true"}
+        assert not workspace.exists() and not (directory / "session.json").exists()
+        assert git(repo, "rev-parse", "HEAD") == before_head
+        assert git(repo, "status", "--porcelain") == before_status
+        assert unrelated.read_text(encoding="utf-8") == "keep local work\n"
+
+        core.init_project(args(
+            repo, "init", commit=True, tasks=core.DEFAULT_TASKS, status=core.DEFAULT_STATUS
+        ))
+        activated = core.activate(args(repo, "activate"))
+
+        assert activated["result"] == "active"
+        assert (repo / core.DEFAULT_CONFIG).is_file()
+        assert (Path(activated["workspace"]) / core.DEFAULT_CONFIG).is_file()
+        assert unrelated.read_text(encoding="utf-8") == "keep local work\n"
+
+    def test_recover_stale_preserves_session_while_configuration_exists(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        workspace = Path(core.activate(args(repo, "activate"))["workspace"])
+
+        result = core.cleanup_project(args(repo, "cleanup", recover_stale=True))
+
+        assert result == {"result": "preserved", "reason": "session.active"}
+        assert workspace.is_dir()
+        assert core.load_session(core.state_dir(repo, core.Git(repo)))["active"] is True
+
+    @pytest.mark.parametrize(("scenario", "reason"), [
+        ("dirty", "worktree.dirty"),
+        ("unpublished", "worktree.unpublished"),
+        ("claimed", "session.claimed"),
+        ("private_config", "session.active"),
+        ("hook", "hook.modified"),
+        ("runtime", "runtime.active"),
+    ])
+    def test_recover_stale_preserves_any_remaining_task_state(
+        self, remote: Path, tmp_path: Path, scenario: str, reason: str
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        set_isolation(repo, "worktree")
+        commit(repo, "test: enable worktree isolation")
+        git(repo, "push")
+        workspace = Path(core.activate(args(repo, "activate"))["workspace"])
+        delete_taskpilot_and_sync(repo, workspace)
+        directory = core.state_dir(repo, core.Git(repo))
+        registry = None
+        if scenario == "dirty":
+            (workspace / "partial.txt").write_text("keep partial work\n", encoding="utf-8")
+        elif scenario == "unpublished":
+            empty_hooks = tmp_path / "empty-hooks"
+            empty_hooks.mkdir()
+            git(
+                workspace, "-c", f"core.hooksPath={empty_hooks.as_posix()}",
+                "commit", "--allow-empty", "-m", "test: unpublished work",
+            )
+        elif scenario == "claimed":
+            session = core.load_session(directory)
+            session["claims"]["TASK-0001"] = {"digest": "unfinished"}
+            core.save_session(directory, session)
+        elif scenario == "private_config":
+            private_config = workspace / core.DEFAULT_CONFIG
+            private_config.parent.mkdir(parents=True)
+            private_config.write_text("keep config\n", encoding="utf-8")
+        elif scenario == "hook":
+            hook = core.hook_path(workspace, core.Git(workspace))
+            hook.write_text(hook.read_text(encoding="utf-8") + "# manual\n", encoding="utf-8")
+        else:
+            session = core.load_session(directory)
+            registry = core.RuntimeRegistry(directory, session["run_id"])
+            assert registry.register("sleeping")
+        try:
+            result = core.cleanup_project(args(repo, "cleanup", recover_stale=True))
+
+            assert result == {"result": "preserved", "reason": reason}
+            assert workspace.is_dir() and (directory / "session.json").is_file()
+            assert core.load_session(directory)["active"] is True
+        finally:
+            if registry is not None:
+                registry.unregister()
 
     def test_resume_syncs_only_isolated_workspace_when_profile_changes(
         self, remote: Path, tmp_path: Path

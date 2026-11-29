@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- 修复用户删除并提交 TaskPilot 配置后，旧活动隔离会话同时导致 `config.missing` 和 `cleanup` 拒绝、`start` 无法重新初始化的问题；新增严格恢复模式 `cleanup --recover-stale`，仅清理双工作区均已删除配置且无认领、无脏工作区、无未同步提交、无活动等待进程的失效会话。
 - 修复停止后恢复并启动时，主工作区仅落后远端仍被 `worktree.managed_diverged` 拒绝的问题；隔离激活现在只拒绝本地独有的托管文件变更，不自动 pull 或移动主工作区。
 
 ### Changed
