@@ -199,7 +199,9 @@ def runtime_status(
             "pid": pid, "phase": runtime.get("phase", "-"),
         }
     heartbeat = runtime.get("heartbeat")
-    age = max(0, int(time.time() - heartbeat)) if type(heartbeat) in (int, float) else stale_after
+    age = stale_after
+    if isinstance(heartbeat, int | float) and not isinstance(heartbeat, bool):
+        age = max(0, int(time.time() - heartbeat))
     return {
         "state": "running" if age <= stale_after else "unresponsive",
         "run_id": runtime.get("run_id", "-"), "pid": pid,
@@ -274,6 +276,9 @@ def read_stop_request(directory: Path, run_id: str) -> dict[str, Any] | None:
         return None
     if request.get("mode") not in ("stop", "abort"):
         return None
+    acknowledgement = read_json(directory / ACK_FILE)
+    if acknowledgement is not None and acknowledgement.get("request_id") == request.get("request_id"):
+        return None
     return request
 
 
@@ -286,6 +291,30 @@ def acknowledge_stop(directory: Path, request: dict[str, Any], *, result: str = 
         "result": result,
         "acknowledged_at": utc_now(),
     })
+
+
+def control_status(directory: Path, run_id: str | None) -> dict[str, str]:
+    result = {
+        "stop_mode": "-", "stop_request_id": "-", "stop_requested_at": "-",
+        "stop_ack": "-", "stop_ack_at": "-",
+    }
+    if run_id is None:
+        return result
+    request = read_json(directory / CONTROL_FILE)
+    if request is None or request.get("run_id") != run_id:
+        return result
+    if request.get("mode") not in ("stop", "abort"):
+        return result
+    result.update({
+        "stop_mode": str(request.get("mode", "-")),
+        "stop_request_id": str(request.get("request_id", "-")),
+        "stop_requested_at": str(request.get("requested_at", "-")),
+    })
+    acknowledgement = read_json(directory / ACK_FILE)
+    if acknowledgement is not None and acknowledgement.get("request_id") == request.get("request_id"):
+        result["stop_ack"] = str(acknowledgement.get("result", "-"))
+        result["stop_ack_at"] = str(acknowledgement.get("acknowledged_at", "-"))
+    return result
 
 
 def clear_control(directory: Path) -> None:

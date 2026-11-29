@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,13 @@ def args(repo: Path, command: str, **values: object) -> argparse.Namespace:
     base: dict[str, object] = {"repo": str(repo), "tasks": "docs/tasks/tasks.md", "status": "docs/tasks/status.md"}
     base.update(values)
     return argparse.Namespace(command=command, **base)
+
+
+def controllable_clock(monkeypatch) -> list[float]:
+    current = [0.0]
+    monkeypatch.setattr(core.time, "monotonic", lambda: current[0])
+    monkeypatch.setattr(core.time, "sleep", lambda seconds: current.__setitem__(0, current[0] + seconds))
+    return current
 
 
 @pytest.fixture
@@ -420,8 +428,10 @@ class TestGitTimeouts:
         core.init_project(args(tmp_path, "init"))
         calls: list[tuple[str, float | None]] = []
 
-        def record(self: core.Git, *command: str, **kwargs: object) -> str:
-            calls.append((command[0], kwargs.get("timeout")))
+        def record(self: Any, *command: str, **kwargs: object) -> str:
+            timeout = kwargs.get("timeout")
+            numeric_timeout = float(timeout) if isinstance(timeout, int | float) else None
+            calls.append((command[0], numeric_timeout))
             return "origin/main" if command[0] == "rev-parse" else ""
 
         monkeypatch.setattr(core.Git, "run", record)
@@ -441,6 +451,8 @@ class TestCleanup:
         core.save_session(directory, session)
         temporary = directory / "state-index-stale"
         temporary.write_text("stale", encoding="utf-8")
+        request = core.request_stop(directory, "run-old", "stop")
+        core.acknowledge_stop(directory, request)
         unknown = directory / "keep.txt"
         unknown.write_text("keep", encoding="utf-8")
 
@@ -455,6 +467,8 @@ class TestCleanup:
         assert not (directory / "hook.sha256").exists()
         assert not (directory / "runner.lock").exists()
         assert not (directory / "session.json").exists()
+        assert not (directory / "control.json").exists()
+        assert not (directory / "control-ack.json").exists()
         assert not temporary.exists()
         assert unknown.read_text(encoding="utf-8") == "keep"
         assert (repo / "docs/tasks/tasks.md").is_file()
@@ -1275,14 +1289,51 @@ class TestLifecycle:
         activate(repo)
         stopped = core.stop_project(args(repo, "stop"))
         assert stopped["result"] == "stopped" and stopped["local_applied"] == "true"
+        assert stopped["local_requested"] == "true"
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        assert core.read_stop_request(directory, run_id)["request_id"] == stopped["stop_request_id"]
         assert core.Git(repo).stop_signal() == "stop"
         assert core.Git(remote).stop_signal("main") == "stop"
         assert core.claim(args(repo, "claim"))["result"] == "stopped"
         assert core.stop_project(args(repo, "stop"))["result"] == "unchanged"
         resumed = core.resume_project(args(repo, "resume"))
         assert resumed["result"] == "resumed" and resumed["local_applied"] == "true"
+        assert not (directory / "control.json").exists()
+        assert not (directory / "control-ack.json").exists()
         assert core.Git(remote).stop_signal("main") == "run"
         assert core.claim(args(repo, "claim"))["result"] == "claimed"
+
+    def test_stop_writes_local_request_before_git_publish(
+        self, remote: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        observed = []
+
+        def publish(_self, _config, _signal, *, apply_local=True):
+            observed.append(core.read_stop_request(directory, run_id))
+            return {"result": "stopped", "signal": "stop", "local_applied": "true"}
+
+        monkeypatch.setattr(core.Git, "publish_signal", publish)
+
+        result = core.stop_project(args(repo, "stop"))
+
+        assert observed and observed[0]["mode"] == "stop"
+        assert result["stop_request_id"] == observed[0]["request_id"]
+
+    def test_stop_rejects_another_session_generation(self, remote: Path, tmp_path: Path) -> None:
+        repo = clone(remote, "worker", tmp_path)
+        activate(repo)
+        directory = core.state_dir(repo, core.Git(repo))
+
+        with pytest.raises(core.TaskPilotError) as error:
+            core.stop_project(args(repo, "stop", run_id="run-old"))
+
+        assert error.value.code == "session.stale"
+        assert not (directory / "control.json").exists()
 
     def test_stop_command_preserves_dirty_worktree(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
@@ -1338,6 +1389,7 @@ class TestLifecycle:
     ) -> None:
         repo, writer = idle_queue_with_one_completed_task(remote, tmp_path)
         added = False
+        clock = controllable_clock(monkeypatch)
 
         def add_remote_task(_seconds: float) -> None:
             nonlocal added
@@ -1351,6 +1403,7 @@ class TestLifecycle:
             )
             commit(writer, "test: add remote greeting task")
             git(writer, "push")
+            clock[0] += 60
 
         monkeypatch.setattr(core.time, "sleep", add_remote_task)
 
@@ -1386,6 +1439,44 @@ class TestLifecycle:
         assert result["total"] == 2 and result["待执行"] == 1 and result["已完成"] == 1
         assert core.claim(args(repo, "claim"))["task"] == "TASK-0002"
 
+    def test_wait_responds_promptly_to_local_stop_and_acknowledges(
+        self, remote: Path, tmp_path: Path
+    ) -> None:
+        repo, _writer = idle_queue_with_one_completed_task(remote, tmp_path)
+        directory = core.state_dir(repo, core.Git(repo))
+        run_id = core.load_session(directory)["run_id"]
+        executor = ThreadPoolExecutor(max_workers=1)
+        future = executor.submit(core.wait_for_tasks, args(repo, "wait", until_task=True))
+        try:
+            deadline = time.monotonic() + 5
+            while core.runtime_status(directory, run_id)["state"] != "running":
+                if future.done():
+                    future.result()
+                    pytest.fail("等待进程在本地停止测试触发前退出")
+                if time.monotonic() >= deadline:
+                    pytest.fail("等待进程没有注册运行身份")
+                time.sleep(0.01)
+            request = core.request_stop(directory, run_id, "stop")
+            started = time.monotonic()
+            result = future.result(timeout=2)
+            elapsed = time.monotonic() - started
+        finally:
+            if not future.done():
+                session = core.load_session(directory)
+                session["active"] = False
+                core.save_session(directory, session)
+                with pytest.raises(core.TaskPilotError):
+                    future.result(timeout=5)
+            executor.shutdown(wait=True, cancel_futures=True)
+
+        assert elapsed < 2
+        assert result["result"] == "stopped" and result["stop_mode"] == "stop"
+        assert result["stop_request_id"] == request["request_id"]
+        status = core.status_project(args(repo, "status"))
+        assert status["stop_ack"] == "stopped"
+        assert status["stop_request_id"] == request["request_id"]
+        assert status["runner_state"] == "unregistered"
+
     def test_wait_until_task_rejects_minutes_option(self, remote: Path, tmp_path: Path) -> None:
         repo = clone(remote, "worker", tmp_path)
         activate(repo)
@@ -1396,9 +1487,7 @@ class TestLifecycle:
     def test_wait_idle_reports_queue_counts(self, remote: Path, tmp_path: Path, monkeypatch) -> None:
         repo = clone(remote, "worker", tmp_path)
         activate(repo)
-        clock = iter((0.0, 61.0))
-        monkeypatch.setattr(core.time, "monotonic", lambda: next(clock))
-        monkeypatch.setattr(core.time, "sleep", lambda _seconds: None)
+        controllable_clock(monkeypatch)
 
         result = core.wait_for_tasks(args(repo, "wait", minutes=1))
 
@@ -1413,9 +1502,7 @@ class TestLifecycle:
         activate(repo)
         dirty = repo / "dirty.txt"
         dirty.write_text("keep\n", encoding="utf-8")
-        clock = iter((0.0, 61.0))
-        monkeypatch.setattr(core.time, "monotonic", lambda: next(clock))
-        monkeypatch.setattr(core.time, "sleep", lambda _seconds: None)
+        controllable_clock(monkeypatch)
 
         assert core.wait_for_tasks(args(repo, "wait", minutes=1))["result"] == "idle"
 

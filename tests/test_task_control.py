@@ -44,6 +44,33 @@ def test_runtime_registry_tracks_heartbeat_and_unregisters(tmp_path: Path) -> No
     assert control.runtime_status(tmp_path, "run-1")["state"] == "unregistered"
 
 
+def test_stop_request_is_acknowledged_once_and_reported(tmp_path: Path) -> None:
+    request = control.request_stop(tmp_path, "run-1", "stop")
+
+    assert control.read_stop_request(tmp_path, "run-1") == request
+    assert control.control_status(tmp_path, "run-1")["stop_ack"] == "-"
+
+    control.acknowledge_stop(tmp_path, request)
+
+    assert control.read_stop_request(tmp_path, "run-1") is None
+    status = control.control_status(tmp_path, "run-1")
+    assert status["stop_mode"] == "stop"
+    assert status["stop_request_id"] == request["request_id"]
+    assert status["stop_ack"] == "stopped"
+    assert status["stop_ack_at"] != "-"
+
+
+def test_stop_control_ignores_another_generation(tmp_path: Path) -> None:
+    control.request_stop(tmp_path, "run-old", "abort")
+
+    assert control.read_stop_request(tmp_path, "run-new") is None
+    assert control.control_status(tmp_path, "run-new")["stop_mode"] == "-"
+
+    control.clear_control(tmp_path)
+
+    assert control.control_status(tmp_path, "run-old")["stop_request_id"] == "-"
+
+
 def test_runtime_status_rejects_another_generation(tmp_path: Path) -> None:
     registry = control.RuntimeRegistry(tmp_path, "run-1")
     assert registry.register()

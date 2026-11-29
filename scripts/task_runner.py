@@ -30,7 +30,16 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from task_control import RuntimeRegistry, new_run_id, runtime_status  # noqa: E402
+from task_control import (  # noqa: E402
+    RuntimeRegistry,
+    acknowledge_stop,
+    clear_control,
+    control_status,
+    new_run_id,
+    read_stop_request,
+    request_stop,
+    runtime_status,
+)
 from task_routing import (  # noqa: E402
     RoutingConfig,
     RoutingError,
@@ -55,6 +64,7 @@ MAX_STATE_ATTEMPTS = 8
 TASK_TRAILER = "Taskpilot-Task:"
 STOP = "Taskpilot: stop"
 RESUME = "Taskpilot: resume"
+LOCAL_STOP_INTERVAL = 0.25
 HOOK_MARKER = "# Managed by TaskPilot; do not edit."
 URL = re.compile(r"(?:https?|ssh|git|file)://[^\s]+|[\w.+-]+@[\w.-]+:[^\s]+", re.IGNORECASE)
 
@@ -951,7 +961,10 @@ def cleanup_project(args: argparse.Namespace) -> dict[str, Any]:
     lock = directory / "runner.lock"
     managed = [
         directory / name
-        for name in ("hook.sha256", "runner.lock", "runtime.json", "session.json")
+        for name in (
+            "hook.sha256", "runner.lock", "runtime.json", "session.json",
+            "control.json", "control-ack.json",
+        )
     ]
     temporary = sorted(directory.glob("state-index-*")) if directory.is_dir() else []
     if _path_crosses_symlink(directory, common_dir) or any(
@@ -1173,9 +1186,9 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
     stop_ref = (
         upstream if not project.isolated and config.isolation == "worktree" and upstream else "HEAD"
     )
-    runtime = runtime_status(
-        project.directory, session.get("run_id") if session is not None else None
-    )
+    run_id = session.get("run_id") if session is not None else None
+    runtime = runtime_status(project.directory, run_id)
+    control = control_status(project.directory, run_id)
     return _workspace_result(project, {
         "result": "status",
         "tasks": config.tasks.relative_to(project.root).as_posix(),
@@ -1187,9 +1200,10 @@ def status_project(args: argparse.Namespace) -> dict[str, Any]:
         "clean": str(git.clean()).lower(),
         "user_worktree_clean": str(project.main_git.clean()).lower(),
         "stopped": str(git.stop_signal(stop_ref) == "stop").lower(),
-        "run_id": session.get("run_id", "-") if session is not None else "-",
+        "run_id": run_id if run_id is not None else "-",
         "runner_state": runtime["state"],
         **{key: value for key, value in runtime.items() if key != "state"},
+        **control,
         "current": current,
         "total": len(tasks),
         **counts,
@@ -1401,16 +1415,42 @@ def deactivate(args: argparse.Namespace) -> dict[str, Any]:
     return {"result": "inactive"}
 
 
+def _control_run_id(project: Project, args: argparse.Namespace) -> str | None:
+    session = project.session
+    if session is None or session.get("active") is not True:
+        return None
+    run_id = session.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        return None
+    selected = getattr(args, "run_id", None)
+    if selected is not None and selected != run_id:
+        raise TaskPilotError("session.stale", "TaskPilot 会话已更新，旧控制命令不得继续操作", 4)
+    return run_id
+
+
 def stop_project(args: argparse.Namespace) -> dict[str, Any]:
     project = _project(args)
+    run_id = _control_run_id(project, args)
+    request = request_stop(project.directory, run_id, "stop") if run_id is not None else None
     apply_local = project.isolated or project.config.isolation == "in-place"
-    return project.git.publish_signal(project.config, STOP, apply_local=apply_local)
+    result = project.git.publish_signal(project.config, STOP, apply_local=apply_local)
+    if request is not None:
+        result.update({
+            "local_requested": "true", "stop_request_id": request["request_id"],
+        })
+    else:
+        result["local_requested"] = "false"
+    return result
 
 
 def resume_project(args: argparse.Namespace) -> dict[str, Any]:
     project = _project(args)
+    run_id = _control_run_id(project, args)
     apply_local = project.isolated or project.config.isolation == "in-place"
-    return project.git.publish_signal(project.config, RESUME, apply_local=apply_local)
+    result = project.git.publish_signal(project.config, RESUME, apply_local=apply_local)
+    if run_id is not None:
+        clear_control(project.directory)
+    return result
 
 
 def _cas_status(
@@ -1786,15 +1826,35 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
 
     heartbeat_thread = threading.Thread(target=heartbeat, name="taskpilot-heartbeat", daemon=True)
     heartbeat_thread.start()
+
+    def local_stop_result() -> dict[str, Any] | None:
+        request = read_stop_request(directory, run_id)
+        if request is None:
+            return None
+        acknowledge_stop(directory, request)
+        return {
+            "result": "stopped", "stop_mode": request["mode"],
+            "stop_request_id": request["request_id"],
+        }
+
     try:
         while True:
             require_session(directory, run_id)
+            stopped = local_stop_result()
+            if stopped is not None:
+                return stopped
             registry.heartbeat("polling")
             _require_managed_clean(config, git)
             git.run("fetch", config.remote, timeout=config.git_timeout_seconds)
+            stopped = local_stop_result()
+            if stopped is not None:
+                return stopped
             if git.stop_signal(upstream) == "stop":
-                return {"result": "stopped"}
+                return {"result": "stopped", "stop_mode": "git"}
             git.pull(allow_dirty=True, timeout=config.git_timeout_seconds)
+            stopped = local_stop_result()
+            if stopped is not None:
+                return stopped
             tasks = parse_tasks(config.tasks)
             rows = _rows_for(tasks, parse_status(config.status))
             routing = _routing_for_session(config, tasks, session)
@@ -1810,7 +1870,15 @@ def wait_for_tasks(args: argparse.Namespace) -> dict[str, Any]:
             if remaining is not None:
                 delay = min(delay, remaining)
             registry.heartbeat("sleeping")
-            time.sleep(max(1, delay))
+            sleep_until = time.monotonic() + max(0, delay)
+            while True:
+                stopped = local_stop_result()
+                if stopped is not None:
+                    return stopped
+                remaining_sleep = sleep_until - time.monotonic()
+                if remaining_sleep <= 0:
+                    break
+                time.sleep(min(LOCAL_STOP_INTERVAL, remaining_sleep))
     finally:
         heartbeat_stop.set()
         heartbeat_thread.join(timeout=2)
