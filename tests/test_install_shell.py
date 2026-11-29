@@ -112,10 +112,9 @@ def run_installer(
         "TASKPILOT_REF": "main",
         "PYTHONIOENCODING": "utf-8",
     }
-    if path is not None:
-        env["PATH"] = (
-            str(path) + os.pathsep + str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
-        )
+    path_entries = [str(path)] if path is not None else []
+    path_entries.extend([str(Path(sys.executable).parent), env.get("PATH", "")])
+    env["PATH"] = os.pathsep.join(path_entries)
     if qoder_state is not None:
         env["FAKE_QODER_STATE"] = str(qoder_state)
     if qoder_log is not None:
